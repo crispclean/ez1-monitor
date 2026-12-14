@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""ez1 — monitor an APsystems EZ1 microinverter over its Local API (port 8050).
+
+Enable "Local Mode" in the AP EasyPower app first. Host defaults to $EZ1_HOST
+or 192.168.1.194.
+
+  ez1                      current output, today's and lifetime energy, alarms
+  ez1 watch [-i SECONDS]   print a line every few seconds (Ctrl-C to stop)
+  ez1 info                 device info (firmware, Wi-Fi, power limits)
+  ez1 json                 everything as raw JSON (for scripts)
+  ez1 max-power [WATTS]    show, or set, the output limit (30–800 W)
+  ez1 on | off             turn power output on or off
+
+History (stored in SQLite at $EZ1_DB or ~/.local/share/ez1/history.db):
+
+  ez1 log [-i SECONDS]     record a reading every minute, forever
+  ez1 service install      run `ez1 log` in the background (launchd), at login
+  ez1 service uninstall    stop and remove the background logger
+  ez1 service status       is the logger running, and when did it last record
+  ez1 history [-d DAYS]    energy and peak power per day
+  ez1 day [YYYY-MM-DD]     hour-by-hour for one day (default today)
+  ez1 export               all readings as CSV on stdout
+"""
+
+import argparse
+import csv
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+DEFAULT_HOST = os.environ.get("EZ1_HOST", "192.168.1.194")
+PORT = 8050
+DATA_DIR = Path.home() / ".local/share/ez1"
+DB_PATH = Path(os.environ.get("EZ1_DB", DATA_DIR / "history.db"))
+LABEL = "local.ez1.logger"
+PLIST = Path.home() / f"Library/LaunchAgents/{LABEL}.plist"
+LOG_FILE = DATA_DIR / "logger.log"
+
+ALARMS = {
+    "og": "Off-grid (no grid connection)",
+    "isce1": "DC1 input short circuit",
+    "isce2": "DC2 input short circuit",
+    "oe": "Output fault",
+}
+
+
+class EZ1Error(Exception):
+    pass
+
+
+class EZ1:
+    def __init__(self, host, timeout=5):
+        self.base = f"http://{host}:{PORT}"
+        self.timeout = timeout
+
+    def get(self, endpoint, **params):
+        query = "&".join(f"{k}={v}" for k, v in params.items())
+        url = f"{self.base}/{endpoint}" + (f"?{query}" if query else "")
+        # Requests go through Apple's /usr/bin/curl: macOS Local Network privacy
+        # blocks LAN access from background (launchd) Python, but not from curl.
+        r = subprocess.run(
+            ["/usr/bin/curl", "-sS", "--fail", "-m", str(self.timeout), url],
+            capture_output=True, text=True)
+        try:
+            if r.returncode:
+                raise ValueError(r.stderr.strip().removeprefix("curl: "))
+            body = json.loads(r.stdout)
+        except ValueError as e:
+            raise EZ1Error(
+                f"cannot reach inverter at {self.base} ({e}).\n"
+                "     Is Local Mode on, is it daytime, and are you on the same network?"
+            )
+        if body.get("message") != "SUCCESS":
+            raise EZ1Error(f"{endpoint} failed: {body}")
+        return body["data"]
+
+    def output(self):
+        return self.get("getOutputData")
+
+    def info(self):
+        return self.get("getDeviceInfo")
+
+    def alarms(self):
+        return self.get("getAlarm")
+
+    def is_on(self):
+        return self.get("getOnOff")["status"] == "0"  # "0" = on, "1" = off
+
+    def max_power(self):
+        return int(self.get("getMaxPower")["maxPower"])
+
+
+def fmt_kwh(v):
+    return f"{v:.3f} kWh" if v < 100 else f"{v:.1f} kWh"
+
+
+def bar(value, maximum, width=24):
+    if maximum <= 0:
+        return ""
+    n = value / maximum * width
+    return "█" * int(n) + ("▌" if n - int(n) >= 0.5 else "")
+
+
+# ---------------------------------------------------------------- live
+
+
+def cmd_status(dev, _args):
+    o = dev.output()
+    total_w = o["p1"] + o["p2"]
+    on = dev.is_on()
+    active = [ALARMS.get(k, k) for k, v in dev.alarms().items() if v == "1"]
+
+    print(f"Power     {total_w:>5} W   (DC1 {o['p1']} W · DC2 {o['p2']} W)"
+          f"{'' if on else '   [OUTPUT OFF]'}")
+    print(f"Today     {fmt_kwh(o['e1'] + o['e2'])}   (since inverter start-up)")
+    print(f"Lifetime  {fmt_kwh(o['te1'] + o['te2'])}")
+    print(f"Alarms    {', '.join(active) if active else 'none'}")
+
+
+def cmd_watch(dev, args):
+    print("time        power    DC1    DC2   today")
+    try:
+        while True:
+            try:
+                o = dev.output()
+                print(f"{time.strftime('%H:%M:%S')}  {o['p1'] + o['p2']:>5} W"
+                      f"  {o['p1']:>4} W  {o['p2']:>4} W  {fmt_kwh(o['e1'] + o['e2'])}",
+                      flush=True)
+            except EZ1Error:
+                print(f"{time.strftime('%H:%M:%S')}  (inverter not responding)", flush=True)
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        print()
+
+
+def cmd_info(dev, _args):
+    i = dev.info()
+    print(f"Device ID   {i['deviceId']}")
+    print(f"Firmware    {i['devVer']}")
+    print(f"Wi-Fi       {i['ssid']}  ({i['ipAddr']})")
+    print(f"Power range {i['minPower']}–{i['maxPower']} W")
+    print(f"Limit       {dev.max_power()} W")
+    print(f"Output      {'on' if dev.is_on() else 'off'}")
+
+
+def cmd_json(dev, _args):
+    print(json.dumps({
+        "info": dev.info(),
+        "output": dev.output(),
+        "alarms": dev.alarms(),
+        "maxPower": dev.max_power(),
+        "on": dev.is_on(),
+    }, indent=2))
+
+
+def cmd_max_power(dev, args):
+    if args.watts is None:
+        print(f"{dev.max_power()} W")
+        return
+    if not 30 <= args.watts <= 800:
+        raise EZ1Error("max power must be between 30 and 800 W")
+    dev.get("setMaxPower", p=args.watts)
+    print(f"Max power set to {dev.max_power()} W")
+
+
+def cmd_on_off(dev, args):
+    dev.get("setOnOff", status="0" if args.cmd == "on" else "1")
+    print(f"Output {'on' if dev.is_on() else 'off'}")
+
+
+# ---------------------------------------------------------------- history
+
+
+def open_db():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(DB_PATH)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS samples (
+            ts   INTEGER PRIMARY KEY,   -- unix time
+            p1   INTEGER, p2 INTEGER,   -- watts per DC input
+            e1   REAL,    e2 REAL,      -- kWh since inverter start-up
+            te1  REAL,    te2 REAL      -- lifetime kWh
+        )""")
+    return db
+
+
+def cmd_log(dev, args):
+    db = open_db()
+    print(f"ez1: logging {dev.base} to {DB_PATH} every {args.interval:g}s", flush=True)
+    was_up = None
+    while True:
+        try:
+            o = dev.output()
+            db.execute("INSERT OR REPLACE INTO samples VALUES (?,?,?,?,?,?,?)",
+                       (int(time.time()), o["p1"], o["p2"],
+                        o["e1"], o["e2"], o["te1"], o["te2"]))
+            db.commit()
+            up = True
+        except EZ1Error as e:
+            up = False
+            err = e
+        if up != was_up:  # only log transitions, so the log file stays small
+            stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            print(f"{stamp} {'inverter online' if up else f'inverter offline: {err}'}",
+                  flush=True)
+            was_up = up
+        time.sleep(args.interval)
+
+
+def load(db, start, end):
+    """Samples in [start, end) plus the lifetime total just before start."""
+    rows = db.execute(
+        "SELECT ts, p1 + p2, te1 + te2, e1 + e2 FROM samples"
+        " WHERE ts >= ? AND ts < ? ORDER BY ts",
+        (start, end)).fetchall()
+    before = db.execute(
+        "SELECT te1 + te2 FROM samples WHERE ts < ? ORDER BY ts DESC LIMIT 1",
+        (start,)).fetchone()
+    return rows, (before[0] if before else None)
+
+
+def summarize(rows, baseline, whole_day=False):
+    """Energy produced in a period (lifetime counter delta) and peak W.
+
+    `baseline` is the lifetime total at the last reading before the period. If the
+    Mac slept through earlier days, that reading is stale and would pull their
+    production into this period. For whole days we can do better: the inverter
+    restarts every morning and its e1/e2 counters count from that start-up, so
+    lifetime - since-start-up is the lifetime total at this morning's start-up.
+    """
+    if not rows:
+        return None
+    if whole_day:
+        startup = min(te - e for _, _, te, e in rows)
+        start = startup if baseline is None else max(baseline, startup)
+    else:
+        start = baseline if baseline is not None else rows[0][2]
+    return max(0.0, rows[-1][2] - start), max(r[1] for r in rows), len(rows)
+
+
+def ts(d):
+    return int(datetime.combine(d, datetime.min.time()).timestamp())
+
+
+def require_history(db):
+    first = db.execute("SELECT MIN(ts) FROM samples").fetchone()[0]
+    if first is None:
+        raise EZ1Error("no history yet. Start recording with `ez1 service install` "
+                       "(or `ez1 log` in a terminal).")
+    return datetime.fromtimestamp(first)
+
+
+def cmd_history(_dev, args):
+    db = open_db()
+    first = require_history(db)
+    today = date.today()
+    days = [today - timedelta(days=i) for i in range(args.days - 1, -1, -1)]
+    days = [d for d in days if d >= first.date()]
+
+    results = []
+    for d in days:
+        rows, baseline = load(db, ts(d), ts(d + timedelta(days=1)))
+        results.append((d, summarize(rows, baseline, whole_day=True)))
+
+    top = max((s[0] for _, s in results if s), default=0)
+    print("date          energy    peak")
+    for d, s in results:
+        label = d.strftime("%a %d %b")
+        if s is None:
+            print(f"{label}        —")
+            continue
+        kwh, peak, _ = s
+        print(f"{label}  {kwh:6.2f} kWh  {peak:4} W  {bar(kwh, top)}")
+    total = sum(s[0] for _, s in results if s)
+    print(f"{'total':10}  {total:6.2f} kWh")
+    print(f"\nRecording since {first:%d %b %Y %H:%M}. "
+          "Gaps mean the Mac was asleep or off the network.")
+
+
+def cmd_day(_dev, args):
+    db = open_db()
+    require_history(db)
+    d = date.fromisoformat(args.date) if args.date else date.today()
+
+    hours = []
+    for h in range(24):
+        start = ts(d) + h * 3600
+        rows, baseline = load(db, start, start + 3600)
+        hours.append((h, summarize(rows, baseline), rows))
+    hours = [x for x in hours if x[1] and (x[1][0] > 0 or x[1][1] > 0)]
+    if not hours:
+        raise EZ1Error(f"no production recorded on {d}.")
+
+    top = max(sum(r[1] for r in rows) / len(rows) for _, _, rows in hours)
+    print(f"{d:%A %d %B %Y}\n")
+    print("hour    energy     avg   peak")
+    for h, (kwh, peak, n), rows in hours:
+        avg = sum(r[1] for r in rows) / n
+        print(f"{h:02}:00  {kwh * 1000:5.0f} Wh  {avg:4.0f} W  {peak:4} W  {bar(avg, top)}")
+    rows, baseline = load(db, ts(d), ts(d + timedelta(days=1)))
+    kwh, peak, _ = summarize(rows, baseline, whole_day=True)
+    print(f"\ntotal  {kwh:.2f} kWh, peak {peak} W")
+
+
+def cmd_export(_dev, _args):
+    db = open_db()
+    out = csv.writer(sys.stdout)
+    out.writerow(["time", "p1_w", "p2_w", "power_w", "e1_kwh", "e2_kwh",
+                  "lifetime1_kwh", "lifetime2_kwh"])
+    for t, p1, p2, e1, e2, te1, te2 in db.execute("SELECT * FROM samples ORDER BY ts"):
+        out.writerow([datetime.fromtimestamp(t).isoformat(timespec="seconds"),
+                      p1, p2, p1 + p2, e1, e2, te1, te2])
+
+
+# ---------------------------------------------------------------- launchd
+
+
+def cmd_service(_dev, args):
+    domain = f"gui/{os.getuid()}"
+    if args.action == "install":
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        PLIST.parent.mkdir(parents=True, exist_ok=True)
+        script = str(Path(__file__).resolve())
+        program = [sys.executable, script, "--host", args.host, "log",
+                   "-i", str(args.interval)]
+        PLIST.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>{''.join(f'<string>{a}</string>' for a in program)}</array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>{LOG_FILE}</string>
+  <key>StandardErrorPath</key><string>{LOG_FILE}</string>
+</dict>
+</plist>
+""")
+        subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"],
+                       stderr=subprocess.DEVNULL)
+        subprocess.run(["launchctl", "bootstrap", domain, str(PLIST)], check=True)
+        print(f"Logger installed: records every {args.interval:g}s while you're "
+              f"logged in.\n  database  {DB_PATH}\n  log       {LOG_FILE}")
+    elif args.action == "uninstall":
+        subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"],
+                       stderr=subprocess.DEVNULL)
+        PLIST.unlink(missing_ok=True)
+        print(f"Logger removed. History kept in {DB_PATH}")
+    else:
+        running = subprocess.run(["launchctl", "print", f"{domain}/{LABEL}"],
+                                 capture_output=True).returncode == 0
+        print(f"Logger    {'running' if running else 'not installed'}")
+        if DB_PATH.exists():
+            db = open_db()
+            n, last = db.execute("SELECT COUNT(*), MAX(ts) FROM samples").fetchone()
+            print(f"Readings  {n}")
+            if last:
+                print(f"Last      {datetime.fromtimestamp(last):%Y-%m-%d %H:%M:%S}")
+        if LOG_FILE.exists():
+            tail = LOG_FILE.read_text().strip().splitlines()[-3:]
+            print("Log       " + "\n          ".join(tail))
+
+
+# ---------------------------------------------------------------- main
+
+
+def main():
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # quiet exit when piped to `head`
+    p = argparse.ArgumentParser(
+        prog="ez1", description="Monitor an APsystems EZ1 inverter locally.",
+        epilog="Run `ez1 <command> -h` for details.")
+    p.add_argument("--host", default=DEFAULT_HOST,
+                   help=f"inverter IP (default {DEFAULT_HOST}, or $EZ1_HOST)")
+    sub = p.add_subparsers(dest="cmd")
+    sub.add_parser("status", help="current output and energy (default)")
+    w = sub.add_parser("watch", help="print output every few seconds")
+    w.add_argument("-i", "--interval", type=float, default=5)
+    sub.add_parser("info", help="device information")
+    sub.add_parser("json", help="all data as JSON")
+    m = sub.add_parser("max-power", help="show or set the output limit")
+    m.add_argument("watts", type=int, nargs="?")
+    sub.add_parser("on", help="turn output on")
+    sub.add_parser("off", help="turn output off")
+
+    lg = sub.add_parser("log", help="record readings to the history database")
+    lg.add_argument("-i", "--interval", type=float, default=60)
+    sv = sub.add_parser("service", help="background logger: install | uninstall | status")
+    sv.add_argument("action", choices=["install", "uninstall", "status"])
+    sv.add_argument("-i", "--interval", type=float, default=60)
+    hi = sub.add_parser("history", help="energy per day")
+    hi.add_argument("-d", "--days", type=int, default=14)
+    dy = sub.add_parser("day", help="hour-by-hour for one day")
+    dy.add_argument("date", nargs="?", help="YYYY-MM-DD (default today)")
+    sub.add_parser("export", help="all readings as CSV")
+    args = p.parse_args()
+
+    dev = EZ1(args.host)
+    handler = {
+        None: cmd_status, "status": cmd_status, "watch": cmd_watch,
+        "info": cmd_info, "json": cmd_json, "max-power": cmd_max_power,
+        "on": cmd_on_off, "off": cmd_on_off, "log": cmd_log,
+        "service": cmd_service, "history": cmd_history, "day": cmd_day,
+        "export": cmd_export,
+    }[args.cmd]
+    try:
+        handler(dev, args)
+    except EZ1Error as e:
+        sys.exit(f"ez1: {e}")
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()
