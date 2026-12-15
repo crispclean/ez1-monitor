@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """ez1 — monitor an APsystems EZ1 microinverter over its Local API (port 8050).
 
-Enable "Local Mode" in the AP EasyPower app first. Host defaults to $EZ1_HOST
-or 192.168.1.194.
+Enable "Local Mode" in the AP EasyPower app first. Optionally reads a HomeWizard
+P1 Meter (local API v1 switched on in the HomeWizard Energy app) for grid import,
+export and house consumption.
 
-  ez1                      current output, today's and lifetime energy, alarms
+  ez1 config host 192.168.1.194     set the inverter's IP (or $EZ1_HOST, --host)
+  ez1 config p1_host 192.168.1.6    set the P1 Meter's IP (or $EZ1_P1_HOST, --p1-host)
+
+  ez1                      solar output, grid and house power, alarms
   ez1 watch [-i SECONDS]   print a line every few seconds (Ctrl-C to stop)
   ez1 info                 device info (firmware, Wi-Fi, power limits)
   ez1 json                 everything as raw JSON (for scripts)
@@ -17,7 +21,7 @@ History (stored in SQLite at $EZ1_DB or ~/.local/share/ez1/history.db):
   ez1 service install      run `ez1 log` in the background (launchd), at login
   ez1 service uninstall    stop and remove the background logger
   ez1 service status       is the logger running, and when did it last record
-  ez1 history [-d DAYS]    energy and peak power per day
+  ez1 history [-d DAYS]    solar, grid import/export and use per day
   ez1 day [YYYY-MM-DD]     hour-by-hour for one day (default today)
   ez1 export               all readings as CSV on stdout
 """
@@ -34,7 +38,19 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-DEFAULT_HOST = os.environ.get("EZ1_HOST", "192.168.1.194")
+CONFIG_PATH = Path.home() / ".config/ez1/config.json"
+
+
+def read_config():
+    try:
+        return json.loads(CONFIG_PATH.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+CONFIG = read_config()
+DEFAULT_HOST = os.environ.get("EZ1_HOST") or CONFIG.get("host") or "192.168.1.194"
+DEFAULT_P1_HOST = os.environ.get("EZ1_P1_HOST") or CONFIG.get("p1_host")
 PORT = 8050
 DATA_DIR = Path.home() / ".local/share/ez1"
 DB_PATH = Path(os.environ.get("EZ1_DB", DATA_DIR / "history.db"))
@@ -54,6 +70,19 @@ class EZ1Error(Exception):
     pass
 
 
+def fetch_json(url, timeout=5):
+    """GET a URL and parse JSON. Raises ValueError with a readable reason.
+
+    Requests go through Apple's /usr/bin/curl: macOS Local Network privacy blocks
+    LAN access from background (launchd) Python, but not from curl.
+    """
+    r = subprocess.run(["/usr/bin/curl", "-sS", "--fail", "-m", str(timeout), url],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise ValueError(r.stderr.strip().removeprefix("curl: "))
+    return json.loads(r.stdout)
+
+
 class EZ1:
     def __init__(self, host, timeout=5):
         self.base = f"http://{host}:{PORT}"
@@ -62,15 +91,8 @@ class EZ1:
     def get(self, endpoint, **params):
         query = "&".join(f"{k}={v}" for k, v in params.items())
         url = f"{self.base}/{endpoint}" + (f"?{query}" if query else "")
-        # Requests go through Apple's /usr/bin/curl: macOS Local Network privacy
-        # blocks LAN access from background (launchd) Python, but not from curl.
-        r = subprocess.run(
-            ["/usr/bin/curl", "-sS", "--fail", "-m", str(self.timeout), url],
-            capture_output=True, text=True)
         try:
-            if r.returncode:
-                raise ValueError(r.stderr.strip().removeprefix("curl: "))
-            body = json.loads(r.stdout)
+            body = fetch_json(url, self.timeout)
         except ValueError as e:
             raise EZ1Error(
                 f"cannot reach inverter at {self.base} ({e}).\n"
@@ -96,6 +118,36 @@ class EZ1:
         return int(self.get("getMaxPower")["maxPower"])
 
 
+class P1:
+    """HomeWizard P1 Meter, local API v1 (no authentication)."""
+
+    def __init__(self, host, timeout=5):
+        self.base = f"http://{host}"
+        self.timeout = timeout
+
+    def data(self):
+        try:
+            return fetch_json(f"{self.base}/api/v1/data", self.timeout)
+        except ValueError as e:
+            raise EZ1Error(
+                f"cannot reach P1 Meter at {self.base} ({e}).\n"
+                "     Is the local API switched on in the HomeWizard Energy app?"
+            )
+
+
+def peak_time(stamp):
+    """The P1 API gives the monthly peak time as a YYMMDDhhmmss number."""
+    try:
+        return datetime.strptime(f"{int(stamp):012d}", "%y%m%d%H%M%S")
+    except (TypeError, ValueError):
+        return None
+
+
+def phases(g):
+    ws = [g.get(f"active_power_l{i}_w") for i in (1, 2, 3)]
+    return " · ".join(f"L{i} {w} W" for i, w in enumerate(ws, 1) if w is not None)
+
+
 def fmt_kwh(v):
     return f"{v:.3f} kWh" if v < 100 else f"{v:.1f} kWh"
 
@@ -110,17 +162,43 @@ def bar(value, maximum, width=24):
 # ---------------------------------------------------------------- live
 
 
-def cmd_status(dev, _args):
-    o = dev.output()
-    total_w = o["p1"] + o["p2"]
-    on = dev.is_on()
-    active = [ALARMS.get(k, k) for k, v in dev.alarms().items() if v == "1"]
+def cmd_status(dev, args):
+    p1 = P1(args.p1_host) if args.p1_host else None
+    try:
+        o = dev.output()
+    except EZ1Error as e:
+        if not p1:
+            raise
+        o = None
+        solar_error = e
+    g = p1.data() if p1 else None
 
-    print(f"Power     {total_w:>5} W   (DC1 {o['p1']} W · DC2 {o['p2']} W)"
-          f"{'' if on else '   [OUTPUT OFF]'}")
-    print(f"Today     {fmt_kwh(o['e1'] + o['e2'])}   (since inverter start-up)")
-    print(f"Lifetime  {fmt_kwh(o['te1'] + o['te2'])}")
-    print(f"Alarms    {', '.join(active) if active else 'none'}")
+    solar_w = o["p1"] + o["p2"] if o else 0
+    if o:
+        on = dev.is_on()
+        active = [ALARMS.get(k, k) for k, v in dev.alarms().items() if v == "1"]
+        print(f"Solar     {solar_w:>5} W   (DC1 {o['p1']} W · DC2 {o['p2']} W)"
+              f"{'' if on else '   [OUTPUT OFF]'}")
+    else:
+        print(f"Solar         —     inverter offline (it sleeps without sun)")
+
+    if g:
+        grid_w = g["active_power_w"]
+        flow = "importing" if grid_w >= 0 else "exporting"
+        print(f"Grid      {grid_w:>+5} W   {flow}   ({phases(g)})")
+        print(f"House     {solar_w + grid_w:>5} W   (solar + grid)")
+        peak, when = g.get("montly_power_peak_w"), peak_time(g.get("montly_power_peak_timestamp"))
+        if peak is not None:
+            print(f"Quarter   {g.get('active_power_average_w', 0):>5} W   average this quarter-hour"
+                  f" · month peak {peak / 1000:.2f} kW"
+                  + (f" ({when:%d %b %H:%M})" if when else ""))
+        print(f"Meter     {g['total_power_import_kwh']:.1f} kWh imported"
+              f" · {g['total_power_export_kwh']:.1f} kWh exported")
+
+    if o:
+        print(f"Today     {fmt_kwh(o['e1'] + o['e2'])} solar   (since inverter start-up)")
+        print(f"Lifetime  {fmt_kwh(o['te1'] + o['te2'])} solar")
+        print(f"Alarms    {', '.join(active) if active else 'none'}")
 
 
 def cmd_watch(dev, args):
@@ -149,14 +227,17 @@ def cmd_info(dev, _args):
     print(f"Output      {'on' if dev.is_on() else 'off'}")
 
 
-def cmd_json(dev, _args):
-    print(json.dumps({
+def cmd_json(dev, args):
+    out = {
         "info": dev.info(),
         "output": dev.output(),
         "alarms": dev.alarms(),
         "maxPower": dev.max_power(),
         "on": dev.is_on(),
-    }, indent=2))
+    }
+    if args.p1_host:
+        out["p1"] = P1(args.p1_host).data()
+    print(json.dumps(out, indent=2))
 
 
 def cmd_max_power(dev, args):
@@ -187,29 +268,55 @@ def open_db():
             e1   REAL,    e2 REAL,      -- kWh since inverter start-up
             te1  REAL,    te2 REAL      -- lifetime kWh
         )""")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS grid (
+            ts          INTEGER PRIMARY KEY,  -- unix time
+            power_w     INTEGER,              -- net: + importing, - exporting
+            l1_w INTEGER, l2_w INTEGER, l3_w INTEGER,
+            import_kwh  REAL,                 -- meter totals
+            export_kwh  REAL,
+            avg_w       INTEGER,              -- current quarter-hour average
+            peak_w      INTEGER               -- monthly peak (capacity tariff)
+        )""")
     return db
+
+
+def record_solar(db, dev):
+    o = dev.output()
+    db.execute("INSERT OR REPLACE INTO samples VALUES (?,?,?,?,?,?,?)",
+               (int(time.time()), o["p1"], o["p2"], o["e1"], o["e2"], o["te1"], o["te2"]))
+
+
+def record_grid(db, p1):
+    g = p1.data()
+    db.execute("INSERT OR REPLACE INTO grid VALUES (?,?,?,?,?,?,?,?,?)",
+               (int(time.time()), g["active_power_w"], g.get("active_power_l1_w"),
+                g.get("active_power_l2_w"), g.get("active_power_l3_w"),
+                g["total_power_import_kwh"], g["total_power_export_kwh"],
+                g.get("active_power_average_w"), g.get("montly_power_peak_w")))
 
 
 def cmd_log(dev, args):
     db = open_db()
-    print(f"ez1: logging {dev.base} to {DB_PATH} every {args.interval:g}s", flush=True)
-    was_up = None
+    sources = [("inverter", dev.base, lambda: record_solar(db, dev))]
+    if args.p1_host:
+        p1 = P1(args.p1_host)
+        sources.append(("P1 Meter", p1.base, lambda: record_grid(db, p1)))
+    print(f"ez1: logging {', '.join(b for _, b, _ in sources)} to {DB_PATH}"
+          f" every {args.interval:g}s", flush=True)
+    was_up = {}
     while True:
-        try:
-            o = dev.output()
-            db.execute("INSERT OR REPLACE INTO samples VALUES (?,?,?,?,?,?,?)",
-                       (int(time.time()), o["p1"], o["p2"],
-                        o["e1"], o["e2"], o["te1"], o["te2"]))
-            db.commit()
-            up = True
-        except EZ1Error as e:
-            up = False
-            err = e
-        if up != was_up:  # only log transitions, so the log file stays small
-            stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            print(f"{stamp} {'inverter online' if up else f'inverter offline: {err}'}",
-                  flush=True)
-            was_up = up
+        for name, _, record in sources:
+            try:
+                record()
+                db.commit()
+                up, err = True, None
+            except EZ1Error as e:
+                up, err = False, e
+            if up != was_up.get(name):  # only log transitions, so the log stays small
+                stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                print(f"{stamp} {name} {'online' if up else f'offline: {err}'}", flush=True)
+                was_up[name] = up
         time.sleep(args.interval)
 
 
@@ -244,12 +351,30 @@ def summarize(rows, baseline, whole_day=False):
     return max(0.0, rows[-1][2] - start), max(r[1] for r in rows), len(rows)
 
 
+def grid_totals(db, start, end):
+    """(imported kWh, exported kWh, partial) in [start, end) from the meter's counters.
+
+    partial: there is no reading before the period and the first one comes well
+    after its start (e.g. the day logging began), so the totals miss a part.
+    """
+    rows = db.execute("SELECT ts, import_kwh, export_kwh FROM grid WHERE ts >= ? AND ts < ?"
+                      " ORDER BY ts", (start, end)).fetchall()
+    if not rows:
+        return None
+    before = db.execute("SELECT ts, import_kwh, export_kwh FROM grid WHERE ts < ?"
+                        " ORDER BY ts DESC LIMIT 1", (start,)).fetchone()
+    base = before or rows[0]
+    partial = before is None and rows[0][0] > start + 900
+    return max(0.0, rows[-1][1] - base[1]), max(0.0, rows[-1][2] - base[2]), partial
+
+
 def ts(d):
     return int(datetime.combine(d, datetime.min.time()).timestamp())
 
 
 def require_history(db):
-    first = db.execute("SELECT MIN(ts) FROM samples").fetchone()[0]
+    first = db.execute("SELECT MIN(ts) FROM (SELECT ts FROM samples"
+                       " UNION ALL SELECT ts FROM grid)").fetchone()[0]
     if first is None:
         raise EZ1Error("no history yet. Start recording with `ez1 service install` "
                        "(or `ez1 log` in a terminal).")
@@ -266,8 +391,14 @@ def cmd_history(_dev, args):
     results = []
     for d in days:
         rows, baseline = load(db, ts(d), ts(d + timedelta(days=1)))
-        results.append((d, summarize(rows, baseline, whole_day=True)))
+        results.append((d, summarize(rows, baseline, whole_day=True),
+                        grid_totals(db, ts(d), ts(d + timedelta(days=1)))))
 
+    if any(g for _, _, g in results):
+        print_grid_history(results, first)
+        return
+
+    results = [(d, s) for d, s, _ in results]
     top = max((s[0] for _, s in results if s), default=0)
     print("date          energy    peak")
     for d, s in results:
@@ -280,6 +411,36 @@ def cmd_history(_dev, args):
     total = sum(s[0] for _, s in results if s)
     print(f"{'total':10}  {total:6.2f} kWh")
     print(f"\nRecording since {first:%d %b %Y %H:%M}. "
+          "Gaps mean the Mac was asleep or off the network.")
+
+
+def print_grid_history(results, first):
+    """Daily table once the P1 Meter is logged: where the house's energy came from."""
+    print("date          solar  import  export    used  from solar")
+    totals = [0.0] * 4
+    any_partial = False
+    for d, s, g in results:
+        label = d.strftime("%a %d %b")
+        solar = s[0] if s else 0.0
+        totals[0] += solar
+        if g is None:
+            print(f"{label}  {solar:6.2f}       —       —       —" if s else f"{label}      —")
+            continue
+        imp, exp, partial = g
+        any_partial |= partial
+        used = solar + imp - exp
+        own = max(0.0, solar - exp)
+        share = "     —" if partial or used <= 0 else f"{own / used * 100:5.0f} %"
+        print(f"{label}  {solar:6.2f}  {imp:6.2f}  {exp:6.2f}  {used:6.2f}  {share}"
+              + ("  *" if partial else ""))
+        for i, v in enumerate((imp, exp, used), 1):
+            totals[i] += v
+    print(f"{'total':10}  {totals[0]:6.2f}  {totals[1]:6.2f}  {totals[2]:6.2f}  {totals[3]:6.2f}")
+    print("\nkWh. used = solar + import - export; from solar = share of use covered by"
+          " your own panels.")
+    if any_partial:
+        print("* grid logging started during this day, so its grid totals are incomplete.")
+    print(f"Recording since {first:%d %b %Y %H:%M}. "
           "Gaps mean the Mac was asleep or off the network.")
 
 
@@ -318,6 +479,36 @@ def cmd_export(_dev, _args):
                       p1, p2, p1 + p2, e1, e2, te1, te2])
 
 
+# ---------------------------------------------------------------- config
+
+CONFIG_KEYS = {"host": "inverter IP", "p1_host": "HomeWizard P1 Meter IP"}
+
+
+def cmd_config(_dev, args):
+    config = read_config()
+    if args.key is None:
+        for key, what in CONFIG_KEYS.items():
+            print(f"{key:8} {config.get(key, '—'):16} {what}")
+        print(f"\n{CONFIG_PATH}")
+        return
+    if args.key not in CONFIG_KEYS:
+        raise EZ1Error(f"unknown key {args.key!r}; use one of: {', '.join(CONFIG_KEYS)}")
+    if args.value is None:
+        print(config.get(args.key, "—"))
+        return
+    if args.value in ("", "none", "-"):
+        config.pop(args.key, None)
+    else:
+        config[args.key] = args.value
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(json.dumps(config, indent=2) + "\n")
+    print(f"{args.key} = {config.get(args.key, '—')}")
+    if PLIST.exists():  # restart the background logger so it picks up the change
+        subprocess.run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{LABEL}"],
+                       stderr=subprocess.DEVNULL)
+        print("Background logger restarted.")
+
+
 # ---------------------------------------------------------------- launchd
 
 
@@ -327,8 +518,7 @@ def cmd_service(_dev, args):
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         PLIST.parent.mkdir(parents=True, exist_ok=True)
         script = str(Path(__file__).resolve())
-        program = [sys.executable, script, "--host", args.host, "log",
-                   "-i", str(args.interval)]
+        program = [sys.executable, script, "log", "-i", str(args.interval)]
         PLIST.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -360,10 +550,11 @@ def cmd_service(_dev, args):
         print(f"Logger    {'running' if running else 'not installed'}")
         if DB_PATH.exists():
             db = open_db()
-            n, last = db.execute("SELECT COUNT(*), MAX(ts) FROM samples").fetchone()
-            print(f"Readings  {n}")
-            if last:
-                print(f"Last      {datetime.fromtimestamp(last):%Y-%m-%d %H:%M:%S}")
+            for table, name in (("samples", "solar"), ("grid", "grid")):
+                n, last = db.execute(f"SELECT COUNT(*), MAX(ts) FROM {table}").fetchone()
+                if n:
+                    print(f"{name.capitalize():9} {n} readings, last"
+                          f" {datetime.fromtimestamp(last):%Y-%m-%d %H:%M:%S}")
         if LOG_FILE.exists():
             tail = LOG_FILE.read_text().strip().splitlines()[-3:]
             print("Log       " + "\n          ".join(tail))
@@ -379,6 +570,8 @@ def main():
         epilog="Run `ez1 <command> -h` for details.")
     p.add_argument("--host", default=DEFAULT_HOST,
                    help=f"inverter IP (default {DEFAULT_HOST}, or $EZ1_HOST)")
+    p.add_argument("--p1-host", default=DEFAULT_P1_HOST,
+                   help="HomeWizard P1 Meter IP (or $EZ1_P1_HOST, or `ez1 config p1_host`)")
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("status", help="current output and energy (default)")
     w = sub.add_parser("watch", help="print output every few seconds")
@@ -400,6 +593,9 @@ def main():
     dy = sub.add_parser("day", help="hour-by-hour for one day")
     dy.add_argument("date", nargs="?", help="YYYY-MM-DD (default today)")
     sub.add_parser("export", help="all readings as CSV")
+    cf = sub.add_parser("config", help="show or set host / p1_host")
+    cf.add_argument("key", nargs="?")
+    cf.add_argument("value", nargs="?")
     args = p.parse_args()
 
     dev = EZ1(args.host)
@@ -408,7 +604,7 @@ def main():
         "info": cmd_info, "json": cmd_json, "max-power": cmd_max_power,
         "on": cmd_on_off, "off": cmd_on_off, "log": cmd_log,
         "service": cmd_service, "history": cmd_history, "day": cmd_day,
-        "export": cmd_export,
+        "export": cmd_export, "config": cmd_config,
     }[args.cmd]
     try:
         handler(dev, args)
