@@ -12,6 +12,13 @@ public struct HomeWizardP1: Driver {
 
     public init(host: String) { self.host = host }
 
+    /// The P1 Meter answers /api with its product type, once its Local API is on.
+    public static let probe: Probe? = Probe(port: 80, path: "/api") { data in
+        guard let info = try? JSONDecoder().decode([String: String].self, from: data),
+              info["product_type"] == "HWE-P1" else { return nil }
+        return "\(info["product_name"] ?? "P1 Meter") · firmware \(info["firmware_version"] ?? "?")"
+    }
+
     private struct Payload: Decodable {
         let activePowerW: Double                    // net: + importing, − exporting
         let activePowerL1W: Double?

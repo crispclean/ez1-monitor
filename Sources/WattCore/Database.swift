@@ -74,6 +74,12 @@ public final class Database {
                       .double(reading.energyInAtDayStart), .double(reading.stateOfCharge)])
     }
 
+    public func renameDevice(_ old: String, to new: String) throws {
+        guard run("UPDATE OR REPLACE readings SET device = ? WHERE device = ?", [.text(new), .text(old)]) else {
+            throw DeviceError("could not rename \(old)'s history: \(String(cString: sqlite3_errmsg(db)))")
+        }
+    }
+
     /// ez1-monitor stored the inverter in `samples` and the P1 Meter in `grid`.
     func importLegacy(from url: URL, config: Config) throws {
         let solar = config.devices.first { $0.kind == APsystemsEZ1.kind }?.name ?? "ez1"

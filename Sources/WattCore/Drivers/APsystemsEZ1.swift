@@ -12,6 +12,12 @@ public struct APsystemsEZ1: PowerControl {
 
     public init(host: String) { self.host = host }
 
+    public static let probe: Probe? = Probe(port: 8050, path: "/getDeviceInfo") { data in
+        guard let body = try? JSONDecoder().decode(Envelope<[String: String]>.self, from: data),
+              body.message == "SUCCESS", let id = body.data["deviceId"] else { return nil }
+        return [body.data["devVer"], id].compactMap { $0 }.joined(separator: " · ")
+    }
+
     private struct Envelope<T: Decodable>: Decodable {
         let data: T
         let message: String

@@ -1,0 +1,319 @@
+import SwiftUI
+import WattCore
+
+/// Edits ~/.config/wattbar/config.json, the same list `wattbar devices` manages.
+@MainActor @Observable
+final class DeviceEditor {
+    private(set) var config = Config.load()
+    private(set) var found: [Found] = []
+    private(set) var scanning = false
+    private(set) var scanned = false
+    private(set) var networkLabel: String?
+    private(set) var busy = false
+    private(set) var message: (text: String, isError: Bool)?
+    /// Set after adding failed the connection test, to offer "Add anyway".
+    private(set) var unreachable: DeviceConfig?
+    private(set) var loggerInstalled = LoggerService.isInstalled
+
+    var newKind = Drivers.all[0].kind
+    var newHost = ""
+    var newName = ""
+
+    /// Called after every change, to refresh the menu bar.
+    @ObservationIgnored var onChange: () async -> Void = {}
+
+    func reload() {
+        config = Config.load()
+        loggerInstalled = LoggerService.isInstalled
+    }
+
+    func isAdded(_ f: Found) -> DeviceConfig? {
+        config.devices.first { $0.kind == f.kind && $0.host == f.host }
+    }
+
+    func scan() async {
+        scanning = true
+        message = nil
+        networkLabel = Discovery.localNetwork()?.label
+        found = await Discovery.scan()
+        scanning = false
+        scanned = true
+    }
+
+    /// Test the connection first; if the device doesn't answer, offer to add it anyway.
+    func add(kind: String, host: String, name: String? = nil, force: Bool = false) async {
+        let name = (name?.isEmpty == false ? name! : config.suggestedName(for: kind))
+        let entry = DeviceConfig(name: name, kind: kind, host: host.trimmingCharacters(in: .whitespaces))
+        message = nil
+        unreachable = nil
+        do {
+            var updated = config
+            try updated.add(entry)          // validates name, host, kind
+            if !force {
+                busy = true
+                let result = await (try Device(entry)).read()
+                busy = false
+                if case .failure(let error) = result {
+                    unreachable = entry
+                    message = (error.message, true)
+                    return
+                }
+            }
+            try save(updated)
+            message = ("Added \(entry.name).", false)
+            newHost = ""
+            newName = ""
+        } catch {
+            busy = false
+            message = (error.localizedDescription, true)
+        }
+    }
+
+    func remove(_ name: String) {
+        var updated = config
+        do {
+            try updated.remove(name)
+            try save(updated)
+            message = ("Removed \(name). Its history is kept.", false)
+        } catch {
+            message = (error.localizedDescription, true)
+        }
+    }
+
+    func rename(_ old: String, to new: String) {
+        var updated = config
+        do {
+            try updated.rename(old, to: new)
+            try save(updated)
+            message = nil
+        } catch {
+            message = (error.localizedDescription, true)
+        }
+    }
+
+    func startRecording() {
+        guard let command = LoggerService.installedCommand else {
+            message = ("Install the wattbar command first: run ./install.sh in the project folder.", true)
+            return
+        }
+        do {
+            try LoggerService.install(program: command)
+            loggerInstalled = true
+            message = ("Recording every minute while you're logged in.", false)
+        } catch {
+            message = (error.localizedDescription, true)
+        }
+    }
+
+    private func save(_ updated: Config) throws {
+        try updated.save()
+        config = updated
+        LoggerService.restartIfInstalled()   // so it records the new set of devices
+        Task { await onChange() }
+    }
+}
+
+struct DevicesView: View {
+    let monitor: Monitor
+    let editor: DeviceEditor
+    let done: () -> Void
+
+    @State private var renaming: String?
+    @State private var renameText = ""
+    @State private var confirmingRemove: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Devices").font(.headline)
+                Spacer()
+                Button("Done", action: done).keyboardShortcut(.defaultAction)
+            }
+
+            if editor.config.devices.isEmpty {
+                Text("No devices yet. Find them on your network, or add one by its IP address.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(editor.config.devices) { device in
+                        row(device)
+                        if device.id != editor.config.devices.last?.id { Divider() }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            }
+
+            discovery
+            manualAdd
+
+            if let message = editor.message {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(message.text, systemImage: message.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(message.isError ? .orange : .green)
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let entry = editor.unreachable {
+                        Button("Add anyway") { Task { await editor.add(kind: entry.kind, host: entry.host, name: entry.name, force: true) } }
+                            .controlSize(.small)
+                    }
+                }
+            }
+
+            Divider()
+            recording
+        }
+        .onAppear { editor.reload() }
+    }
+
+    // MARK: Configured devices
+
+    private func row(_ device: DeviceConfig) -> some View {
+        let entry = monitor.live?.entries.first { $0.device.name == device.name }
+        let online = entry?.reading != nil
+        let title = Drivers.type(for: device.kind)?.title ?? device.kind
+        return HStack(spacing: 8) {
+            Circle()
+                .fill(entry == nil ? Color.secondary.opacity(0.4) : online ? Color.green : Color.secondary)
+                .frame(width: 7, height: 7)
+                .help(entry == nil ? "Checking…" : online ? "Answers" : "Doesn't answer")
+            if renaming == device.name {
+                TextField("Name", text: $renameText)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { commitRename(device.name) }
+                Button("Save") { commitRename(device.name) }.controlSize(.small)
+                Button("Cancel") { renaming = nil }.controlSize(.small)
+            } else if confirmingRemove == device.name {
+                Text("Remove \(device.name)?").font(.callout)
+                Spacer()
+                Button("Remove", role: .destructive) {
+                    editor.remove(device.name)
+                    confirmingRemove = nil
+                }
+                .controlSize(.small)
+                Button("Cancel") { confirmingRemove = nil }.controlSize(.small)
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(device.name).font(.callout.weight(.medium))
+                    Text("\(title) · \(device.host) · \((device.role ?? Drivers.type(for: device.kind)?.role)?.title ?? "")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Menu {
+                    Button("Rename…") {
+                        renameText = device.name
+                        renaming = device.name
+                    }
+                    Button("Remove…", role: .destructive) { confirmingRemove = device.name }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+        }
+        .padding(.vertical, 7)
+    }
+
+    private func commitRename(_ old: String) {
+        editor.rename(old, to: renameText)
+        renaming = nil
+    }
+
+    // MARK: Finding devices
+
+    private var discovery: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Find on your network").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                if editor.scanning {
+                    ProgressView().controlSize(.small)
+                    Text("Scanning \(editor.networkLabel ?? "")…").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Button(editor.scanned ? "Scan again" : "Scan") { Task { await editor.scan() } }
+                        .controlSize(.small)
+                }
+            }
+            if editor.scanned && !editor.scanning {
+                if editor.found.isEmpty {
+                    Text("No supported devices answered. Is their local API switched on?")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(editor.found) { f in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(f.title).font(.callout)
+                            Text("\(f.host) · \(f.description)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let added = editor.isAdded(f) {
+                            Text("Added as \(added.name)").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Button("Add") { Task { await editor.add(kind: f.kind, host: f.host) } }
+                                .controlSize(.small)
+                                .disabled(editor.busy)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var manualAdd: some View {
+        @Bindable var editor = editor
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Add by IP address").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Picker("Type", selection: $editor.newKind) {
+                ForEach(Drivers.all.map { ($0.kind, $0.title) }, id: \.0) { kind, title in
+                    Text(title).tag(kind)
+                }
+            }
+            .labelsHidden()
+            HStack {
+                TextField("IP address, e.g. 192.168.1.20", text: $editor.newHost)
+                    .textFieldStyle(.roundedBorder)
+                TextField(editor.config.suggestedName(for: editor.newKind), text: $editor.newName)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 80)
+                    .help("Name (optional)")
+            }
+            .onSubmit(addManually)
+            HStack {
+                if editor.busy {
+                    ProgressView().controlSize(.small)
+                    Text("Checking the connection…").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Add", action: addManually)
+                    .controlSize(.small)
+                    .disabled(editor.newHost.trimmingCharacters(in: .whitespaces).isEmpty || editor.busy)
+            }
+        }
+    }
+
+    private func addManually() {
+        Task { await editor.add(kind: editor.newKind, host: editor.newHost, name: editor.newName) }
+    }
+
+    // MARK: Logger
+
+    private var recording: some View {
+        HStack(spacing: 6) {
+            Circle().fill(editor.loggerInstalled ? Color.green : Color.secondary).frame(width: 7, height: 7)
+            Text(editor.loggerInstalled ? "Recording history every minute" : "Not recording history")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            if !editor.loggerInstalled {
+                Button("Start recording") { editor.startRecording() }
+                    .controlSize(.small)
+                    .disabled(editor.config.devices.isEmpty)
+            }
+        }
+    }
+}

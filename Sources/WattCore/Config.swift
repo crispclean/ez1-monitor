@@ -71,6 +71,51 @@ public struct Config: Codable, Sendable {
         try devices.map(Device.init)
     }
 
+    // MARK: Editing (shared by `wattbar devices` and the app)
+
+    /// "ez1", "p1", then "ez1-2" … for a kind like "apsystems-ez1".
+    public func suggestedName(for kind: String) -> String {
+        let base = kind.split(separator: "-").last.map(String.init) ?? kind
+        var name = base, n = 2
+        while devices.contains(where: { $0.name == name }) {
+            name = "\(base)-\(n)"
+            n += 1
+        }
+        return name
+    }
+
+    public mutating func add(_ device: DeviceConfig) throws {
+        let name = device.name.trimmingCharacters(in: .whitespaces)
+        let host = device.host.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { throw DeviceError("give the device a name") }
+        guard !host.isEmpty else { throw DeviceError("enter the device's IP address") }
+        guard !devices.contains(where: { $0.name == name }) else {
+            throw DeviceError("a device named '\(name)' already exists")
+        }
+        let entry = DeviceConfig(name: name, kind: device.kind, host: host, role: device.role)
+        _ = try Device(entry)   // known kind
+        devices.append(entry)
+    }
+
+    public mutating func remove(_ name: String) throws {
+        guard devices.contains(where: { $0.name == name }) else { throw DeviceError("no device named '\(name)'") }
+        devices.removeAll { $0.name == name }
+    }
+
+    /// Renames the device and its recorded history, which is stored by name.
+    public mutating func rename(_ old: String, to new: String) throws {
+        let new = new.trimmingCharacters(in: .whitespaces)
+        guard let i = devices.firstIndex(where: { $0.name == old }) else { throw DeviceError("no device named '\(old)'") }
+        guard !new.isEmpty else { throw DeviceError("give the device a name") }
+        guard new == old || !devices.contains(where: { $0.name == new }) else {
+            throw DeviceError("a device named '\(new)' already exists")
+        }
+        devices[i].name = new
+        if FileManager.default.fileExists(atPath: Paths.database.path) {
+            try Database(readOnly: false).renameDevice(old, to: new)
+        }
+    }
+
     /// ez1-monitor kept {"host", "p1_host"} in ~/.config/ez1/config.json.
     static func importLegacy() -> Config? {
         let fm = FileManager.default

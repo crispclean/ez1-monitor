@@ -11,6 +11,9 @@ public protocol Driver: Sendable {
     /// What to check when the device can't be reached.
     static var hint: String { get }
 
+    /// How to recognise this device when scanning the network, if possible.
+    static var probe: Probe? { get }
+
     init(host: String)
     func read() async throws -> Reading
     /// Static facts for `wattbar info`: firmware, serial, Wi-Fi …
@@ -18,7 +21,22 @@ public protocol Driver: Sendable {
 }
 
 public extension Driver {
+    static var probe: Probe? { nil }
     func info() async throws -> [Detail] { [] }
+}
+
+/// A request to try on every address of the network, and a check on the answer.
+public struct Probe: Sendable {
+    public let port: Int
+    public let path: String
+    /// A short description if the answer comes from this kind of device, else nil.
+    public let identify: @Sendable (Data) -> String?
+
+    public init(port: Int, path: String, identify: @escaping @Sendable (Data) -> String?) {
+        self.port = port
+        self.path = path
+        self.identify = identify
+    }
 }
 
 /// Devices whose output can be switched or limited (inverters).

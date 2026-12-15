@@ -15,12 +15,18 @@ struct WattBarApp: App {
     }
 }
 
-/// `WattBarApp --snapshot out.png [--dark]` renders the popover (and the menu bar
-/// label, as out-label.png) to images and exits. Used for the README screenshot.
-@MainActor func snapshot(to path: String, dark: Bool) async {
+/// `WattBarApp --snapshot out.png [--dark] [--devices]` renders the popover, or the
+/// Devices screen after a scan, and the menu bar label (out-label.png) to images and
+/// exits. Used for the README screenshot.
+@MainActor func snapshot(to path: String, dark: Bool, devices: Bool) async {
     let monitor = Monitor()
     await monitor.refresh()
-    let view = PopoverView(monitor: monitor)
+    let editor = DeviceEditor()
+    if devices { await editor.scan() }
+    let content: AnyView = devices
+        ? AnyView(DevicesView(monitor: monitor, editor: editor) {}.padding(16).frame(width: 340))
+        : AnyView(PopoverView(monitor: monitor))
+    let view = content
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.colorScheme, dark ? .dark : .light)
     let renderer = ImageRenderer(content: view)
@@ -42,10 +48,10 @@ struct WattBarApp: App {
 
 let args = CommandLine.arguments
 if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
-    let path = args[i + 1], dark = args.contains("--dark")
+    let path = args[i + 1], dark = args.contains("--dark"), devices = args.contains("--devices")
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)   // ImageRenderer needs a running app, but no Dock icon
-    Task { @MainActor in await snapshot(to: path, dark: dark) }
+    Task { @MainActor in await snapshot(to: path, dark: dark, devices: devices) }
     app.run()
 } else {
     WattBarApp.main()

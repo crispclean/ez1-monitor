@@ -89,10 +89,14 @@ func batteryIcon(_ soc: Double) -> String {
 struct PopoverView: View {
     let monitor: Monitor
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var showDevices = false
+    @State private var editor = DeviceEditor()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if monitor.devices.isEmpty {
+            if showDevices {
+                DevicesView(monitor: monitor, editor: editor) { showDevices = false }
+            } else if monitor.devices.isEmpty {
                 emptyState
             } else {
                 nowTiles
@@ -102,11 +106,14 @@ struct PopoverView: View {
                 deviceDetails
                 if let alarms = monitor.live?.alarms, !alarms.isEmpty { alarmList(alarms) }
             }
-            Divider()
-            footer
+            if !showDevices {
+                Divider()
+                footer
+            }
         }
         .padding(16)
         .frame(width: 340)
+        .onAppear { editor.onChange = { [monitor] in await monitor.refresh() } }
     }
 
     // MARK: Now
@@ -329,21 +336,24 @@ struct PopoverView: View {
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("No devices yet").font(.headline)
-            Text(monitor.configError ?? "Add your devices in Terminal, for example:")
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Welcome to WattBar").font(.headline)
+            Text(monitor.configError
+                 ?? "Add your solar inverter, grid meter or battery to see their power here. WattBar can find them on your network.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-            Text("wattbar devices add apsystems-ez1 192.168.1.x\nwattbar devices add homewizard-p1 192.168.1.y")
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-            Text("Supported kinds: wattbar devices kinds").font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Add devices…") {
+                showDevices = true
+                Task { await editor.scan() }
+            }
+            .keyboardShortcut(.defaultAction)
         }
     }
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if monitor.today?.flows[.grid]?.partial == true {
+            if monitor.has(.grid), monitor.today?.flows[.grid]?.partial == true {
                 Text("* Logging started during today, so today's grid totals are incomplete.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -360,6 +370,7 @@ struct PopoverView: View {
                         }
                     }
                 Spacer()
+                Button("Devices") { showDevices = true }
                 Button("Refresh") { Task { await monitor.refresh() } }
                 Button("Quit") { NSApplication.shared.terminate(nil) }
             }

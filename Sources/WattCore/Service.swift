@@ -1,0 +1,82 @@
+import Foundation
+
+/// The background logger: `wattbar log`, run by launchd while you're logged in.
+public enum LoggerService {
+    public static let label = "local.wattbar.logger"
+    static let domain = "gui/\(getuid())"
+
+    public static var plist: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(label).plist")
+    }
+
+    public static var logFile: URL { Paths.dataDirectory.appendingPathComponent("logger.log") }
+
+    /// Where install.sh puts the command, for starting the logger from the app.
+    public static var installedCommand: String? {
+        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/wattbar").path
+        return FileManager.default.isExecutableFile(atPath: path) ? path : nil
+    }
+
+    public static var isInstalled: Bool { FileManager.default.fileExists(atPath: plist.path) }
+    public static var isRunning: Bool { launchctl("print", "\(domain)/\(label)") == 0 }
+
+    /// Install (or reinstall) the logger, running `program log -i interval`.
+    /// Returns whether it replaced ez1-monitor's Python logger.
+    @discardableResult
+    public static func install(program: String, interval: Int = 60) throws -> Bool {
+        let fm = FileManager.default
+        try fm.createDirectory(at: Paths.dataDirectory, withIntermediateDirectories: true)
+        let xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+              <key>Label</key><string>\(label)</string>
+              <key>ProgramArguments</key>
+              <array><string>\(program)</string><string>log</string><string>-i</string><string>\(interval)</string></array>
+              <key>RunAtLoad</key><true/>
+              <key>KeepAlive</key><true/>
+              <key>ProcessType</key><string>Background</string>
+              <key>StandardOutPath</key><string>\(logFile.path)</string>
+              <key>StandardErrorPath</key><string>\(logFile.path)</string>
+            </dict>
+            </plist>
+            """
+        try fm.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try xml.write(to: plist, atomically: true, encoding: .utf8)
+        launchctl("bootout", "\(domain)/\(label)")
+        guard launchctl("bootstrap", domain, plist.path) == 0 else {
+            throw DeviceError("launchctl could not start the logger")
+        }
+        let old = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/local.ez1.logger.plist")
+        guard fm.fileExists(atPath: old.path) else { return false }
+        launchctl("bootout", "\(domain)/local.ez1.logger")
+        try? fm.removeItem(at: old)
+        return true
+    }
+
+    public static func uninstall() {
+        launchctl("bootout", "\(domain)/\(label)")
+        try? FileManager.default.removeItem(at: plist)
+    }
+
+    /// After the device list changes, so the logger records the new set.
+    @discardableResult
+    public static func restartIfInstalled() -> Bool {
+        guard isInstalled else { return false }
+        launchctl("kickstart", "-k", "\(domain)/\(label)")
+        return true
+    }
+
+    @discardableResult
+    static func launchctl(_ args: String...) -> Int32 {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return -1 }
+        p.waitUntilExit()
+        return p.terminationStatus
+    }
+}

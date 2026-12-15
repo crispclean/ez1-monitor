@@ -26,15 +26,20 @@ cd wattbar
 ./install.sh
 ```
 
-This builds and installs `~/.local/bin/wattbar` (put `~/.local/bin` on your `PATH`) and `~/Applications/WattBar.app`. Then add your devices and start the logger:
+This builds and installs `~/.local/bin/wattbar` (put `~/.local/bin` on your `PATH`) and `~/Applications/WattBar.app`, and opens the app.
+
+Click the menu bar item and choose **Add devices…**. WattBar scans your network for supported devices; add the ones it finds, or enter one by its IP address. It checks the connection before saving and tells you what to look at if a device doesn't answer. Then click **Start recording** to keep history, and tick **Open at login**.
+
+Prefer the terminal? The same in commands:
 
 ```sh
+wattbar devices scan
 wattbar devices add apsystems-ez1 192.168.1.194
 wattbar devices add homewizard-p1 192.168.1.6
 wattbar service install
 ```
 
-In the app, tick *Open at login* to start it automatically. Run `./install.sh` again after pulling changes.
+Run `./install.sh` again after pulling changes.
 
 ## The `wattbar` command
 
@@ -66,13 +71,15 @@ p1 · HomeWizard P1 Meter · 192.168.1.6
 | `wattbar json` | All devices' readings as JSON, for scripts |
 | `wattbar info [DEVICE]` | Firmware, Wi-Fi and other device facts |
 | `wattbar devices` | List devices and whether they answer |
+| `wattbar devices scan` | Find supported devices on your network |
 | `wattbar devices add KIND HOST [--name N] [--role R]` | Add a device |
 | `wattbar devices remove NAME` | Remove one (its history stays) |
+| `wattbar devices rename NAME NEW` | Rename one, with its history |
 | `wattbar devices kinds` | Supported device kinds |
 | `wattbar control DEVICE on\|off\|limit [W]` | Switch an inverter's output or set its limit |
 | `wattbar service install\|uninstall\|status` | The background logger |
 
-Devices live in `~/.config/wattbar/config.json`, shared with the app:
+Devices live in `~/.config/wattbar/config.json`, shared by the app's Devices screen and the command:
 
 ```json
 { "devices": [
@@ -100,7 +107,7 @@ Totals come from the devices' energy counters, not from adding up readings, so t
 
 ## Adding a device
 
-A driver is one file in `Sources/WattCore/Drivers/`: it reads the device's local API and returns a `Reading`. Add it to `Drivers.all`.
+A driver is one file in `Sources/WattCore/Drivers/`: it reads the device's local API and returns a `Reading`. Add it to `Drivers.all`. Give it a `probe` (a port, a path, and a check on the answer) and the network scan finds it too.
 
 ```swift
 public struct MyBattery: Driver {
@@ -111,6 +118,10 @@ public struct MyBattery: Driver {
 
     let host: String
     public init(host: String) { self.host = host }
+
+    public static let probe: Probe? = Probe(port: 80, path: "/info") { data in
+        String(decoding: data, as: UTF8.self).contains("acme") ? "Acme Battery" : nil
+    }
 
     public func read() async throws -> Reading {
         let s = try await HTTP.json(Status.self, from: "http://\(host)/status")

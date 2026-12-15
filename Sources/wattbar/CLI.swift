@@ -17,9 +17,11 @@ let usage = """
 
     Devices (~/.config/wattbar/config.json)
       wattbar devices                    list configured devices and whether they answer
+      wattbar devices scan               find supported devices on your network
       wattbar devices kinds              supported device kinds
       wattbar devices add KIND HOST [--name NAME] [--role solar|grid|battery]
       wattbar devices remove NAME
+      wattbar devices rename NAME NEW-NAME
       wattbar control DEVICE on|off      switch an inverter's output
       wattbar control DEVICE limit [W]   show or set its output limit
 
@@ -329,6 +331,16 @@ func devicesCommand(_ args: inout [String]) async throws {
         for type in Drivers.all {
             print(pad(type.kind, 16) + pad(type.role.rawValue, 9) + type.title)
         }
+    case "scan":
+        guard let network = Discovery.localNetwork() else { throw DeviceError("no network connection found") }
+        print("Scanning \(network.label) …")
+        let found = await Discovery.scan()
+        if found.isEmpty { print("No supported devices answered. Is their local API switched on?") }
+        for f in found {
+            let added = config.devices.first { $0.kind == f.kind && $0.host == f.host }
+            print(pad(f.host, 17) + pad(f.kind, 16) + f.description
+                  + (added.map { "   (added as \($0.name))" } ?? "   wattbar devices add \(f.kind) \(f.host)"))
+        }
     case "add":
         let name = stringOption("--name", &args)
         let roleName = stringOption("--role", &args)
@@ -342,32 +354,29 @@ func devicesCommand(_ args: inout [String]) async throws {
             guard let r = Role(rawValue: roleName) else { throw DeviceError("role must be solar, grid or battery") }
             role = r == type.role ? nil : r
         }
-        var finalName = name ?? String(kind.split(separator: "-").last ?? Substring(kind))
-        if name == nil, config.devices.contains(where: { $0.name == finalName }) {
-            finalName += "-\(config.devices.count + 1)"
-        }
-        guard !config.devices.contains(where: { $0.name == finalName }) else {
-            throw DeviceError("a device named '\(finalName)' already exists")
-        }
-        let entry = DeviceConfig(name: finalName, kind: kind, host: host, role: role)
-        let check = await (try Device(entry)).read()
-        config.devices.append(entry)
+        let entry = DeviceConfig(name: name ?? config.suggestedName(for: kind), kind: kind, host: host, role: role)
+        try config.add(entry)
         try config.save()
-        print("Added \(finalName): \(type.title) at \(host)")
-        switch check {
+        print("Added \(entry.name): \(type.title) at \(host)")
+        switch await (try Device(entry)).read() {
         case .success(let r): print("  It answers: \(Format.watts(r.power)) now.")
         case .failure(let e): print("  It doesn't answer right now: \(e.message)")
         }
         restartLogger()
     case "remove":
         guard let name = args.first else { throw DeviceError("usage: wattbar devices remove NAME") }
-        guard config.devices.contains(where: { $0.name == name }) else { throw DeviceError("no device named '\(name)'") }
-        config.devices.removeAll { $0.name == name }
+        try config.remove(name)
         try config.save()
         print("Removed \(name). Its history stays in the database.")
         restartLogger()
+    case "rename":
+        guard args.count >= 2 else { throw DeviceError("usage: wattbar devices rename NAME NEW-NAME") }
+        try config.rename(args[0], to: args[1])
+        try config.save()
+        print("Renamed \(args[0]) to \(args[1]), with its history.")
+        restartLogger()
     default:
-        throw DeviceError("unknown `devices` command '\(sub)'. Use list, kinds, add or remove.")
+        throw DeviceError("unknown `devices` command '\(sub)'. Use list, scan, kinds, add, remove or rename.")
     }
 }
 
@@ -396,13 +405,6 @@ func control(_ args: [String]) async throws {
 
 // MARK: - Logger
 
-let loggerLabel = "local.wattbar.logger"
-var loggerPlist: URL {
-    FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(loggerLabel).plist")
-}
-var loggerLog: URL { Paths.dataDirectory.appendingPathComponent("logger.log") }
-let launchDomain = "gui/\(getuid())"
-
 func log(interval: Double) async throws {
     let devices = try configuredDevices()
     let db = try Database(readOnly: false)
@@ -426,77 +428,33 @@ func log(interval: Double) async throws {
     }
 }
 
-@discardableResult
-func launchctl(_ args: String...) -> Int32 {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-    p.arguments = args
-    p.standardOutput = FileHandle.nullDevice
-    p.standardError = FileHandle.nullDevice
-    try? p.run()
-    p.waitUntilExit()
-    return p.terminationStatus
-}
-
 func restartLogger() {
-    if FileManager.default.fileExists(atPath: loggerPlist.path) {
-        launchctl("kickstart", "-k", "\(launchDomain)/\(loggerLabel)")
-        print("Background logger restarted.")
-    }
+    if LoggerService.restartIfInstalled() { print("Background logger restarted.") }
 }
 
 func service(_ action: String, interval: Double) throws {
-    let fm = FileManager.default
     switch action {
     case "install":
         _ = try configuredDevices()
         _ = try Database(readOnly: false)    // creates it, converting ez1-monitor's history once
         let program = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
             .resolvingSymlinksInPath().path
-        let plist = """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-            <plist version="1.0">
-            <dict>
-              <key>Label</key><string>\(loggerLabel)</string>
-              <key>ProgramArguments</key>
-              <array><string>\(program)</string><string>log</string><string>-i</string><string>\(Int(interval))</string></array>
-              <key>RunAtLoad</key><true/>
-              <key>KeepAlive</key><true/>
-              <key>ProcessType</key><string>Background</string>
-              <key>StandardOutPath</key><string>\(loggerLog.path)</string>
-              <key>StandardErrorPath</key><string>\(loggerLog.path)</string>
-            </dict>
-            </plist>
-            """
-        try fm.createDirectory(at: loggerPlist.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try plist.write(to: loggerPlist, atomically: true, encoding: .utf8)
-        launchctl("bootout", "\(launchDomain)/\(loggerLabel)")
-        guard launchctl("bootstrap", launchDomain, loggerPlist.path) == 0 else {
-            throw DeviceError("launchctl could not start the logger")
-        }
-        // ez1-monitor's Python logger, replaced by this one.
-        let old = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/local.ez1.logger.plist")
-        if fm.fileExists(atPath: old.path) {
-            launchctl("bootout", "\(launchDomain)/local.ez1.logger")
-            try? fm.removeItem(at: old)
+        if try LoggerService.install(program: program, interval: Int(interval)) {
             print("Replaced the old ez1 logger.")
         }
         print("Logger installed: records every \(Int(interval))s while you're logged in.")
-        print("  database  \(Paths.database.path)\n  log       \(loggerLog.path)")
+        print("  database  \(Paths.database.path)\n  log       \(LoggerService.logFile.path)")
     case "uninstall":
-        launchctl("bootout", "\(launchDomain)/\(loggerLabel)")
-        try? fm.removeItem(at: loggerPlist)
+        LoggerService.uninstall()
         print("Logger removed. History kept in \(Paths.database.path)")
     case "status":
-        let running = launchctl("print", "\(launchDomain)/\(loggerLabel)") == 0
-        print(pad("Logger", 10) + (running ? "running" : "not installed"))
+        print(pad("Logger", 10) + (LoggerService.isRunning ? "running" : "not installed"))
         if let db = try? Database(readOnly: true) {
             for s in db.stats() {
                 print(pad(s.device, 10) + "\(s.count) readings, last \(s.last.formatted(date: .abbreviated, time: .standard))")
             }
         }
-        if let text = try? String(contentsOf: loggerLog, encoding: .utf8) {
+        if let text = try? String(contentsOf: LoggerService.logFile, encoding: .utf8) {
             let tail = text.split(separator: "\n").suffix(3)
             print(pad("Log", 10) + tail.joined(separator: "\n" + pad("", 10)))
         }
