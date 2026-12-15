@@ -109,7 +109,7 @@ public enum Energy {
 /// One point of the "today" chart.
 public struct PowerPoint: Sendable, Identifiable {
     public enum Series: String, Sendable, CaseIterable {
-        case solar = "Solar", house = "House use", battery = "Battery"
+        case solar = "Solar", house = "House use", battery = "Battery", grid = "Grid"
     }
 
     public let time: Date
@@ -162,7 +162,7 @@ public struct History {
         }
     }
 
-    /// Solar production, house use (solar + grid − battery) and battery power through a day.
+    /// Solar production, house use (solar + grid − battery), battery and grid power through a day.
     public func curve(of day: Date) -> [PowerPoint] {
         let start = Calendar.current.startOfDay(for: day)
         let end = start.addingTimeInterval(86_400)
@@ -190,6 +190,7 @@ public struct History {
         if let solar = byRole[.solar] { result += points(solar, .solar) { $1 } }
         if let grid = byRole[.grid] {
             result += points(grid, .house) { minute, gridW in max(0, at(.solar, minute) + gridW - at(.battery, minute)) }
+            result += points(grid, .grid) { $1 }
         }
         if let battery = byRole[.battery] { result += points(battery, .battery) { $1 } }
         return result
