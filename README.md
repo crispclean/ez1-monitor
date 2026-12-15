@@ -28,7 +28,9 @@ cd wattbar
 
 This builds and installs `~/.local/bin/wattbar` (put `~/.local/bin` on your `PATH`) and `~/Applications/WattBar.app`, and opens the app.
 
-Click the menu bar item and choose **Add devices…**. WattBar scans your network for supported devices; add the ones it finds, or enter one by its IP address. It checks the connection before saving and tells you what to look at if a device doesn't answer. Then click **Start recording** to keep history, and tick **Open at login**.
+Click the menu bar item and choose **Add devices…**. This opens the *WattBar Devices* window, which scans your network for supported devices; add the ones it finds, or enter one by its IP address. It checks the connection before saving and tells you what to look at if a device doesn't answer. Then click **Start recording** to keep history, and tick **Open at login** in the menu bar panel.
+
+Later, **Devices** at the bottom of the panel opens the same window to scan again, add, rename or remove devices. Renaming a device keeps its history.
 
 Prefer the terminal? The same in commands:
 
@@ -79,7 +81,7 @@ p1 · HomeWizard P1 Meter · 192.168.1.6
 | `wattbar control DEVICE on\|off\|limit [W]` | Switch an inverter's output or set its limit |
 | `wattbar service install\|uninstall\|status` | The background logger |
 
-Devices live in `~/.config/wattbar/config.json`, shared by the app's Devices screen and the command:
+Devices live in `~/.config/wattbar/config.json`, shared by the app's Devices window and the command:
 
 ```json
 { "devices": [
