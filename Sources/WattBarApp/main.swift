@@ -12,6 +12,12 @@ struct WattBarApp: App {
                 .task { monitor.start() }
         }
         .menuBarExtraStyle(.window)
+
+        Window("WattBar Devices", id: DevicesWindow.id) {
+            DevicesWindow(monitor: monitor)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
     }
 }
 

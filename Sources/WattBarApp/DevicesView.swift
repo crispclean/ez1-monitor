@@ -113,6 +113,31 @@ final class DeviceEditor {
     }
 }
 
+/// The Devices window, opened from the menu bar panel.
+struct DevicesWindow: View {
+    static let id = "devices"
+
+    let monitor: Monitor
+    @State private var editor = DeviceEditor()
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        ScrollView {
+            DevicesView(monitor: monitor, editor: editor) { dismissWindow(id: Self.id) }
+                .padding(20)
+        }
+        .frame(width: 400)
+        .frame(minHeight: 360, idealHeight: 520)
+        .onAppear {
+            editor.onChange = { [monitor] in await monitor.refresh() }
+            if monitor.scanWhenDevicesOpen {
+                monitor.scanWhenDevicesOpen = false
+                Task { await editor.scan() }
+            }
+        }
+    }
+}
+
 struct DevicesView: View {
     let monitor: Monitor
     let editor: DeviceEditor
@@ -127,7 +152,7 @@ struct DevicesView: View {
             HStack {
                 Text("Devices").font(.headline)
                 Spacer()
-                Button("Done", action: done).keyboardShortcut(.defaultAction)
+                Button("Done", action: done).keyboardShortcut(.cancelAction)
             }
 
             if editor.config.devices.isEmpty {

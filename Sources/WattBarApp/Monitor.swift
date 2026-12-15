@@ -12,6 +12,8 @@ final class Monitor {
     private(set) var today: Summary?
     private(set) var days: [Summary] = []
     private(set) var curve: [PowerPoint] = []
+    /// Set when "Add devices…" opens the Devices window, so it starts scanning.
+    var scanWhenDevicesOpen = false
 
     @ObservationIgnored private var task: Task<Void, Never>?
 

@@ -89,14 +89,11 @@ func batteryIcon(_ soc: Double) -> String {
 struct PopoverView: View {
     let monitor: Monitor
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var showDevices = false
-    @State private var editor = DeviceEditor()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if showDevices {
-                DevicesView(monitor: monitor, editor: editor) { showDevices = false }
-            } else if monitor.devices.isEmpty {
+            if monitor.devices.isEmpty {
                 emptyState
             } else {
                 nowTiles
@@ -106,14 +103,19 @@ struct PopoverView: View {
                 deviceDetails
                 if let alarms = monitor.live?.alarms, !alarms.isEmpty { alarmList(alarms) }
             }
-            if !showDevices {
-                Divider()
-                footer
-            }
+            Divider()
+            footer
         }
         .padding(16)
         .frame(width: 340)
-        .onAppear { editor.onChange = { [monitor] in await monitor.refresh() } }
+    }
+
+    /// Devices get their own window: resizing the menu bar panel for them would
+    /// detach it from the menu bar.
+    private func openDevices(scan: Bool = false) {
+        monitor.scanWhenDevicesOpen = scan
+        openWindow(id: DevicesWindow.id)
+        NSApp.activate()
     }
 
     // MARK: Now
@@ -343,10 +345,7 @@ struct PopoverView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Add devices…") {
-                showDevices = true
-                Task { await editor.scan() }
-            }
+            Button("Add devices…") { openDevices(scan: true) }
             .keyboardShortcut(.defaultAction)
         }
     }
@@ -370,7 +369,7 @@ struct PopoverView: View {
                         }
                     }
                 Spacer()
-                Button("Devices") { showDevices = true }
+                Button("Devices") { openDevices() }
                 Button("Refresh") { Task { await monitor.refresh() } }
                 Button("Quit") { NSApplication.shared.terminate(nil) }
             }
