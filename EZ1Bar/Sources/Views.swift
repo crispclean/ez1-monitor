@@ -8,20 +8,44 @@ private let houseColor = Color.blue
 struct MenuLabel: View {
     let monitor: Monitor
 
-    // One Text (with inline images) keeps the menu bar item a single, compact label.
     var body: some View {
-        if let g = monitor.grid {
-            Text("\(solar)   \(Image(systemName: "bolt.fill")) \(signed(g.watts)) W")
-        } else {
-            solar
-        }
+        // A menu bar item flattens text with inline icons to plain text, dropping the
+        // icons, so the whole label is drawn into one template image instead.
+        Image(nsImage: Self.image(for: monitor))
+            .accessibilityLabel(accessibilityText)
     }
 
-    private var solar: Text {
-        if monitor.online, let r = monitor.reading {
-            return Text("\(Image(systemName: r.watts > 0 ? "sun.max.fill" : "sun.horizon")) \(r.watts) W")
+    static func image(for monitor: Monitor) -> NSImage {
+        let content = HStack(spacing: 3) {
+            if monitor.online, let r = monitor.reading {
+                Image(systemName: r.watts > 0 ? "sun.max.fill" : "sun.horizon.fill")
+                Text("\(r.watts) W")
+            } else {
+                Image(systemName: "moon.zzz.fill")
+            }
+            if let g = monitor.grid {
+                Image(systemName: "bolt.fill").padding(.leading, 6)
+                Text("\(signed(g.watts)) W")
+            }
         }
-        return Text(Image(systemName: "moon.zzz"))
+        .font(.system(size: 13, weight: .medium))
+        .monospacedDigit()
+        .foregroundStyle(.black)
+        .padding(.vertical, 1)
+
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        let image = renderer.nsImage ?? NSImage()
+        image.isTemplate = true  // follows the menu bar's light/dark appearance
+        return image
+    }
+
+    private var accessibilityText: String {
+        var parts = [monitor.online ? "Solar \(monitor.solarWatts) watts" : "Solar offline"]
+        if let g = monitor.grid {
+            parts.append(g.watts >= 0 ? "importing \(g.watts) watts" : "exporting \(-g.watts) watts")
+        }
+        return parts.joined(separator: ", ")
     }
 }
 

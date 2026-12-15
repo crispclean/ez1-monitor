@@ -30,6 +30,13 @@ struct EZ1BarApp: App {
         exit(1)
     }
     try? png.write(to: URL(fileURLWithPath: path))
+
+    // The menu bar label too, next to it as <name>-label.png
+    let label = MenuLabel.image(for: monitor)
+    if let tiff = label.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+       let labelPNG = rep.representation(using: .png, properties: [:]) {
+        try? labelPNG.write(to: URL(fileURLWithPath: path.replacingOccurrences(of: ".png", with: "-label.png")))
+    }
     exit(0)
 }
 
