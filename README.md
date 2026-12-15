@@ -1,119 +1,153 @@
-# ez1-monitor
+# WattBar
 
-Monitor an **APsystems EZ1** microinverter (EZ1-M, EZ1-H …) locally from your Mac, optionally together with a **HomeWizard P1 Meter** on your digital electricity meter. No cloud, no account, nothing to install beyond what macOS already ships.
+See your home's solar production, grid import and export, and consumption from your Mac's menu bar, straight from the devices on your network. No cloud, no account.
 
-- **`ez1`**: a command-line tool for live output, daily history, and control
-- **EZ1 Solar**: a menu bar app showing live solar and grid power, with today's production and consumption curve and the last 7 days
+- **WattBar**: a menu bar app with live power, today's production and consumption curve, and the last 7 days
+- **`wattbar`**: a command-line tool for the same data, daily and hourly history, and a background logger
 
-With a P1 Meter you also see house consumption, grid import and export, how much of your consumption your own panels cover, and the quarter-hour average and monthly peak used for the Belgian capacity tariff.
+![WattBar menu bar app](docs/menubar.png)
 
-![EZ1 Solar menu bar app](docs/menubar.png)
+WattBar thinks in **roles**, not brands: *solar* (an inverter), *grid* (a meter on your digital electricity meter) and *battery*. Each supported device has a small driver that translates its local API, so the app, history and charts work the same whatever hardware you have.
 
-## Requirements
+| Device | Kind | Role | Needs |
+|---|---|---|---|
+| APsystems EZ1 microinverter (EZ1-M, EZ1-H …) | `apsystems-ez1` | solar | *Local Mode* on in the AP EasyPower app (Settings → Local Mode → Continuous) |
+| HomeWizard P1 Meter | `homewizard-p1` | grid | *Local API* on in the HomeWizard Energy app (Settings → Meters → your meter) |
 
-- An EZ1 inverter with **Local Mode** enabled: in the AP EasyPower app, open the inverter in *Direct Connect* → *Settings* → *Local Mode*, turn on *Enable Local Mode*, and set *Enable Level* to *Continuous*. Note its IP address.
-- Optional: a HomeWizard P1 Meter with the **local API** switched on (HomeWizard Energy app → *Settings* → *Meters* → your meter → *Local API*). Note its IP address.
-- macOS 14 or later. The CLI needs only `python3`; the menu bar app needs Xcode or the Swift toolchain to build.
+With a grid meter you also see house consumption, how much of it your own panels cover, and, in Belgium, the quarter-hour average and monthly peak used for the capacity tariff.
 
-> While Local Mode is set to *Continuous*, the inverter stops sending data to the APsystems cloud, so the app's history stops updating. `ez1 log` (below) keeps your own history instead.
+## Install
 
-## The `ez1` command
+Requires macOS 14 or later and Xcode (or the Swift toolchain).
 
 ```sh
-git clone https://github.com/crispclean/ez1-monitor.git
-cd ez1-monitor
-ln -s "$PWD/ez1" ~/.local/bin/ez1        # or anywhere on your PATH
-ez1 config host 192.168.1.194            # your inverter's IP
-ez1 config p1_host 192.168.1.6           # optional: your HomeWizard P1 Meter's IP
+git clone https://github.com/crispclean/wattbar.git
+cd wattbar
+./install.sh
 ```
 
-Settings live in `~/.config/ez1/config.json` and are shared with the menu bar app. `$EZ1_HOST`, `$EZ1_P1_HOST`, `--host` and `--p1-host` override them.
+This builds and installs `~/.local/bin/wattbar` (put `~/.local/bin` on your `PATH`) and `~/Applications/WattBar.app`. Then add your devices and start the logger:
+
+```sh
+wattbar devices add apsystems-ez1 192.168.1.194
+wattbar devices add homewizard-p1 192.168.1.6
+wattbar service install
+```
+
+In the app, tick *Open at login* to start it automatically. Run `./install.sh` again after pulling changes.
+
+## The `wattbar` command
 
 ```
-$ ez1
-Solar        91 W   (DC1 43 W · DC2 48 W)
-Grid       +176 W   importing   (L1 168 W · L2 7 W · L3 0 W)
-House       267 W   (solar + grid)
-Quarter      56 W   average this quarter-hour · month peak 2.68 kW (06 Dec 09:30)
-Meter     681.4 kWh imported · 6.7 kWh exported
-Today     0.033 kWh solar   (since inverter start-up)
-Lifetime  69.6 kWh solar
-Alarms    none
+$ wattbar
+Solar        91 W   Panel 1 43 W · Panel 2 48 W
+Grid        176 W   from grid · L1 168 W · L2 7 W · L3 0 W
+House       267 W   in use (solar + grid − battery)
+Today      0.66 kWh solar · 2.10 kWh imported · 0.05 kWh exported · 23 % self-sufficient
+
+ez1 · APsystems EZ1 · 192.168.1.194
+  Today        0.657 kWh since start-up
+  Lifetime     71.7 kWh
+
+p1 · HomeWizard P1 Meter · 192.168.1.6
+  Quarter-hour 414 W average so far
+  Month peak   2.68 kW · 6 Dec 09:30
+  Meter        681.5 kWh imported · 6.7 kWh exported
+  Wi-Fi        36 % · weak signal
 ```
 
 | Command | What it does |
 |---|---|
-| `ez1` | Solar power per input, grid and house power, today's and lifetime energy, alarms |
-| `ez1 watch [-i 5]` | Print a line every few seconds |
-| `ez1 info` | Firmware, Wi-Fi, power limits |
-| `ez1 json` | Everything as JSON, for scripts |
-| `ez1 config [key value]` | Show or set `host` and `p1_host` |
-| `ez1 max-power [W]` | Show or set the output limit (30–800 W) |
-| `ez1 on` / `ez1 off` | Turn power output on or off |
+| `wattbar` | Power now per role, house use, today's totals, device details |
+| `wattbar watch [-i 5]` | A line every few seconds |
+| `wattbar history [-d 14]` | Per day: solar, import, export, use, self-sufficiency |
+| `wattbar day [YYYY-MM-DD]` | Hour by hour |
+| `wattbar export > readings.csv` | Every reading as CSV |
+| `wattbar json` | All devices' readings as JSON, for scripts |
+| `wattbar info [DEVICE]` | Firmware, Wi-Fi and other device facts |
+| `wattbar devices` | List devices and whether they answer |
+| `wattbar devices add KIND HOST [--name N] [--role R]` | Add a device |
+| `wattbar devices remove NAME` | Remove one (its history stays) |
+| `wattbar devices kinds` | Supported device kinds |
+| `wattbar control DEVICE on\|off\|limit [W]` | Switch an inverter's output or set its limit |
+| `wattbar service install\|uninstall\|status` | The background logger |
 
-### History
+Devices live in `~/.config/wattbar/config.json`, shared with the app:
 
-Neither device keeps a history you can read, so `ez1` records a reading from each every minute into a SQLite database (`~/.local/share/ez1/history.db`, or `$EZ1_DB`).
-
-```sh
-ez1 service install      # run the logger in the background (launchd), also after login
-ez1 service status
+```json
+{ "devices": [
+  { "name": "ez1", "kind": "apsystems-ez1", "host": "192.168.1.194" },
+  { "name": "p1",  "kind": "homewizard-p1", "host": "192.168.1.6" }
+] }
 ```
 
+Several devices can share a role (two inverters are added up). `"role"` overrides a driver's default.
+
+## History
+
+The devices keep no history you can read, so the logger records every device once a minute into SQLite (`~/.local/share/wattbar/history.db`). It runs while you're logged in and your Mac is awake and on the same network.
+
 ```
-$ ez1 history
-date          solar  import  export    used  from solar
-Sat 12 Dec     1.71    4.10    0.35    5.46     25 %
-Sun 13 Dec     1.49    3.86    0.12    5.23     26 %
-```
-
-All in kWh. *used* = solar + import − export; *from solar* is the share of your consumption your own panels covered. Without a P1 Meter, `ez1 history` shows solar energy and peak power per day.
-
-| Command | What it does |
-|---|---|
-| `ez1 history [-d 14]` | Solar, grid import/export and consumption per day |
-| `ez1 day [YYYY-MM-DD]` | Hour by hour for one day |
-| `ez1 export > solar.csv` | All readings as CSV |
-| `ez1 service uninstall` | Stop the logger (the history stays) |
-
-The logger only records while your Mac is awake and on the same network as the inverter. Daily totals stay correct across sleep: they come from the devices' energy counters, not from adding up readings. To keep logging while plugged in with the display off, turn on *System Settings → Battery → Options → Prevent automatic sleeping on power adapter when the display is off*.
-
-## Menu bar app
-
-```sh
-cd EZ1Bar
-./install.sh            # builds, installs to ~/Applications/EZ1Bar.app and launches it
+$ wattbar history
+date           solar  import  export    used    own
+Sat, 12 Dec     1.71    4.10    0.35    5.46    25 %
+Sun, 13 Dec     1.49    3.86    0.12    5.23    26 %
 ```
 
-The app uses the same settings as `ez1 config` (restart it after changing them). It polls the inverter and P1 Meter every 10 seconds and reads the charts from the logger's database, so install the logger too. Tick *Open at login* in the popover to start it automatically.
+All in kWh. *used* = solar + import − export (± battery); *own* is the share of use that didn't come from the grid.
 
-The menu bar shows solar power and, with a P1 Meter, net grid power: `166 W` when you're importing, `−40 W` (with a minus) when you're exporting.
+Totals come from the devices' energy counters, not from adding up readings, so they stay right when the Mac sleeps: energy produced or used meanwhile is counted when it wakes. To log while plugged in with the display off, turn on *System Settings → Battery → Options → Prevent automatic sleeping on power adapter when the display is off*.
 
-## How it works
+## Adding a device
 
-With Local Mode on, the EZ1 serves a small JSON API over plain HTTP on port 8050:
+A driver is one file in `Sources/WattCore/Drivers/`: it reads the device's local API and returns a `Reading`. Add it to `Drivers.all`.
 
-| Endpoint | Returns |
-|---|---|
-| `/getOutputData` | `p1`, `p2`: watts per DC input · `e1`, `e2`: kWh since start-up · `te1`, `te2`: lifetime kWh |
-| `/getDeviceInfo` | device ID, firmware, Wi-Fi SSID, IP, min/max power |
-| `/getAlarm` | `og` off-grid · `isce1`/`isce2` DC input short circuit · `oe` output fault (`"1"` = active) |
-| `/getOnOff`, `/setOnOff?status=0\|1` | output state (`0` = on, `1` = off) |
-| `/getMaxPower`, `/setMaxPower?p=W` | output limit |
+```swift
+public struct MyBattery: Driver {
+    public static let kind = "acme-battery"
+    public static let title = "Acme Battery"
+    public static let role = Role.battery
+    public static let hint = "Is its local API switched on?"
 
-```sh
-curl http://192.168.1.194:8050/getOutputData
+    let host: String
+    public init(host: String) { self.host = host }
+
+    public func read() async throws -> Reading {
+        let s = try await HTTP.json(Status.self, from: "http://\(host)/status")
+        return Reading(power: s.watts,                 // + charging, − discharging
+                       energyIn: s.chargedKWh,         // counters, if the device has them
+                       energyOut: s.dischargedKWh,
+                       stateOfCharge: s.percent,
+                       details: [Detail("Temperature", "\(s.celsius) °C")])
+    }
+}
 ```
 
-The HomeWizard P1 Meter's [local API](https://api-documentation.homewizard.com/) v1 serves `/api/v1/data` over plain HTTP once enabled in its app: net power (`active_power_w`, negative when exporting) and per phase, meter totals (`total_power_import_kwh`, `total_power_export_kwh`), and in Belgium the quarter-hour average (`active_power_average_w`) and monthly peak (`montly_power_peak_w`, spelled that way by the API).
+| Role | `power` | `energyIn` | `energyOut` |
+|---|---|---|---|
+| solar | production | produced (kWh) | — |
+| grid | + importing, − exporting | imported | exported |
+| battery | + charging, − discharging | charged | discharged |
 
-Requests go through `/usr/bin/curl` rather than Python's or Swift's HTTP client. macOS Local Network privacy blocks background (launchd) processes and ad-hoc signed apps from reaching LAN devices, but Apple's own `curl` is allowed through.
+Devices without energy counters work too: their energy is calculated from power over time. `swift test` runs the energy calculations' tests.
 
-**Security:** neither API has authentication, so anyone on your network can read them, and switch the inverter off. Don't port-forward 8050 to the internet. To reach it remotely, use a VPN into your home network.
+Requests go through `/usr/bin/curl` (`HTTP.get`) rather than URLSession. macOS Local Network privacy blocks background (launchd) processes and ad-hoc signed apps from reaching LAN devices, but Apple's own `curl` is allowed through.
+
+## Device APIs
+
+**APsystems EZ1** serves JSON on port 8050: `/getOutputData` (`p1`, `p2` watts per input; `e1`, `e2` kWh since this morning's start-up; `te1`, `te2` lifetime kWh), `/getDeviceInfo`, `/getAlarm`, `/getOnOff` and `/setOnOff?status=0|1` (0 = on), `/getMaxPower` and `/setMaxPower?p=W`. It switches off at night.
+
+**HomeWizard P1 Meter** [local API](https://api-documentation.homewizard.com/) v1 serves `/api/v1/data`: net power (`active_power_w`, negative when exporting) and per phase, meter totals (`total_power_import_kwh`, `total_power_export_kwh`), and in Belgium the quarter-hour average (`active_power_average_w`) and monthly peak (`montly_power_peak_w`, spelled that way by the API).
+
+**Security:** neither API has authentication. Anyone on your network can read them and switch the inverter off. Don't port-forward them to the internet; use a VPN into your home network instead.
+
+## Upgrading from ez1-monitor
+
+This project used to be `ez1-monitor`, with a Python `ez1` command and an `EZ1Bar` app. `./install.sh` replaces them: it converts `~/.config/ez1/config.json` into the device list, imports `~/.local/share/ez1/history.db` into the new database (the old one is left in place), and swaps the old logger and app for the new ones. If you had ticked *Open at login* for EZ1Bar, remove its entry under *System Settings → General → Login Items*.
 
 ## Disclaimer
 
-Not affiliated with or endorsed by APsystems or HomeWizard. Tested with an EZ1-M on firmware EZ1 1.12.3 and a P1 Meter (HWE-P1) on firmware 6.05 with a three-phase Belgian meter. Use the control commands (`on`, `off`, `max-power`) at your own risk.
+Not affiliated with or endorsed by APsystems or HomeWizard. Tested with an EZ1-M on firmware EZ1 1.12.3 and a P1 Meter (HWE-P1) on firmware 6.05 with a three-phase Belgian meter. Use the control commands at your own risk.
 
 ## License
 

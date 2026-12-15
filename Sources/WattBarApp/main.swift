@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-struct EZ1BarApp: App {
+struct WattBarApp: App {
     @State private var monitor = Monitor()
 
     var body: some Scene {
@@ -15,7 +15,8 @@ struct EZ1BarApp: App {
     }
 }
 
-/// `EZ1Bar --snapshot out.png [--dark]` renders the popover to an image and exits.
+/// `WattBarApp --snapshot out.png [--dark]` renders the popover (and the menu bar
+/// label, as out-label.png) to images and exits. Used for the README screenshot.
 @MainActor func snapshot(to path: String, dark: Bool) async {
     let monitor = Monitor()
     await monitor.refresh()
@@ -31,7 +32,6 @@ struct EZ1BarApp: App {
     }
     try? png.write(to: URL(fileURLWithPath: path))
 
-    // The menu bar label too, next to it as <name>-label.png
     let label = MenuLabel.image(for: monitor)
     if let tiff = label.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
        let labelPNG = rep.representation(using: .png, properties: [:]) {
@@ -44,9 +44,9 @@ let args = CommandLine.arguments
 if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
     let path = args[i + 1], dark = args.contains("--dark")
     let app = NSApplication.shared
-    app.setActivationPolicy(.prohibited)
+    app.setActivationPolicy(.prohibited)   // ImageRenderer needs a running app, but no Dock icon
     Task { @MainActor in await snapshot(to: path, dark: dark) }
     app.run()
 } else {
-    EZ1BarApp.main()
+    WattBarApp.main()
 }

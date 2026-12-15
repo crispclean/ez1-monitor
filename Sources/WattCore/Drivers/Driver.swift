@@ -1,0 +1,114 @@
+import Foundation
+
+/// Turns one brand's local API into `Reading`s. Adding a device type = one of these,
+/// plus a line in `Drivers.all`.
+public protocol Driver: Sendable {
+    /// Identifier used in the config file, e.g. "apsystems-ez1".
+    static var kind: String { get }
+    /// Human name, e.g. "APsystems EZ1".
+    static var title: String { get }
+    static var role: Role { get }
+    /// What to check when the device can't be reached.
+    static var hint: String { get }
+
+    init(host: String)
+    func read() async throws -> Reading
+    /// Static facts for `wattbar info`: firmware, serial, Wi-Fi …
+    func info() async throws -> [Detail]
+}
+
+public extension Driver {
+    func info() async throws -> [Detail] { [] }
+}
+
+/// Devices whose output can be switched or limited (inverters).
+public protocol PowerControl: Driver {
+    func isOn() async throws -> Bool
+    func setOn(_ on: Bool) async throws
+    func powerLimit() async throws -> Int
+    func powerLimitRange() async throws -> ClosedRange<Int>
+    func setPowerLimit(_ watts: Int) async throws
+}
+
+public enum Drivers {
+    public static var all: [any Driver.Type] {
+        [APsystemsEZ1.self, HomeWizardP1.self]
+    }
+
+    public static func type(for kind: String) -> (any Driver.Type)? {
+        all.first { $0.kind == kind }
+    }
+}
+
+/// A configured device with its driver.
+public struct Device: Sendable, Identifiable {
+    public let config: DeviceConfig
+    public let driver: any Driver
+    public let role: Role
+
+    public var id: String { config.name }
+    public var name: String { config.name }
+    public var host: String { config.host }
+    public var title: String { type(of: driver).title }
+
+    public init(_ config: DeviceConfig) throws {
+        guard let type = Drivers.type(for: config.kind) else {
+            throw DeviceError("unknown device kind '\(config.kind)' for \(config.name). Known kinds: "
+                              + Drivers.all.map { $0.kind }.joined(separator: ", "))
+        }
+        self.config = config
+        self.driver = type.init(host: config.host)
+        self.role = config.role ?? type.role
+    }
+
+    /// Read, turning any failure into a message that says what to check.
+    public func read() async -> Result<Reading, DeviceError> {
+        do {
+            return .success(try await driver.read())
+        } catch {
+            return .failure(DeviceError("cannot reach \(title) at \(host) (\(error.localizedDescription)). "
+                                        + type(of: driver).hint))
+        }
+    }
+}
+
+// MARK: - HTTP
+
+public enum HTTP {
+    /// GET a URL from a device on the LAN.
+    ///
+    /// Requests go through Apple's /usr/bin/curl, not URLSession: macOS Local Network
+    /// privacy silently blocks LAN access for background (launchd) processes and
+    /// ad-hoc signed apps, but not for curl.
+    public static func get(_ url: String, timeout: Int = 4) async throws -> Data {
+        let result: Result<Data, DeviceError> = await Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+            process.arguments = ["-sS", "--fail", "-m", String(timeout), url]
+            let out = Pipe(), err = Pipe()
+            process.standardOutput = out
+            process.standardError = err
+            do { try process.run() } catch { return .failure(DeviceError("\(error)")) }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            let message = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            if process.terminationStatus != 0 {
+                let reason = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                return .failure(DeviceError(reason.replacingOccurrences(of: "curl: ", with: "")))
+            }
+            return .success(data)
+        }.value
+        return try result.get()
+    }
+
+    public static func json<T: Decodable>(_ type: T.Type, from url: String, snakeCase: Bool = false) async throws -> T {
+        let data = try await get(url)
+        let decoder = JSONDecoder()
+        if snakeCase { decoder.keyDecodingStrategy = .convertFromSnakeCase }
+        do {
+            return try decoder.decode(T.self, from: data)
+        } catch {
+            throw DeviceError("unexpected response")
+        }
+    }
+}
