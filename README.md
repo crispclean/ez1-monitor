@@ -87,7 +87,7 @@ cd EZ1Bar
 
 The app uses the same settings as `ez1 config` (restart it after changing them). It polls the inverter and P1 Meter every 10 seconds and reads the charts from the logger's database, so install the logger too. Tick *Open at login* in the popover to start it automatically.
 
-The menu bar shows solar power and, with a P1 Meter, net grid power: `+166 W` when you're importing, `−40 W` when you're exporting.
+The menu bar shows solar power and, with a P1 Meter, net grid power: `166 W` when you're importing, `−40 W` (with a minus) when you're exporting.
 
 ## How it works
 

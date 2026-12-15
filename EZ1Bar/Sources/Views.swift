@@ -51,8 +51,8 @@ struct MenuLabel: View {
     }
 }
 
-/// "+166" when importing from the grid, "−40" when exporting to it.
-func signed(_ w: Int) -> String { w > 0 ? "+\(w)" : w < 0 ? "−\(-w)" : "0" }
+/// "166" when importing from the grid, "−40" when exporting to it.
+func signed(_ w: Int) -> String { w < 0 ? "−\(-w)" : "\(w)" }
 
 struct PopoverView: View {
     let monitor: Monitor
