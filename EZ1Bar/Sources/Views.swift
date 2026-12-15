@@ -24,7 +24,9 @@ struct MenuLabel: View {
                 Image(systemName: "moon.zzz.fill")
             }
             if let g = monitor.grid {
-                Image(systemName: "bolt.fill").padding(.leading, 6)
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 10, weight: .medium))
+                    .padding(.leading, 6)
                 Text("\(signed(g.watts)) W")
             }
         }
