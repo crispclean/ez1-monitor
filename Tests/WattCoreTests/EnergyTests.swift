@@ -130,3 +130,8 @@ private func at(_ hours: Double) -> Date { day.addingTimeInterval(hours * 3600) 
         #expect(throws: DeviceError.self) { try Device(DeviceConfig(name: "x", kind: "nope", host: "h")) }
     }
 }
+
+@Test func homebrewCommandStartsThroughBin() {
+    // Not a Cellar path: unchanged.
+    #expect(LoggerService.stablePath(of: "/usr/bin/true") == "/usr/bin/true")
+}

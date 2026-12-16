@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0 (2026-12-16)
+
+- Install with Homebrew: `brew install crispclean/wattbar/wattbar`.
+- The app and `wattbar service install` find the command in Homebrew's bin too, and the logger keeps working after `brew upgrade`.
+- `scripts/bundle-app.sh` packages WattBar.app, for install.sh and the formula.
+- README screenshot of the dark panel; snapshot mode draws menus and the switch without placeholders.
+
 ## 2.2.0 (2026-12-16)
 
 - Quarter-hour card in place of Solar today: the current quarter-hour average against this month's peak, which sets the Belgian capacity tariff. It turns orange near the peak and red above it.

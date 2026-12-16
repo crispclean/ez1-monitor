@@ -15,7 +15,17 @@ With a grid meter you also see house consumption, how much your own panels cover
 
 ## Install
 
-Requires macOS 14+ and Xcode or the Swift toolchain.
+Requires macOS 14+ and Xcode or the Swift toolchain. With [Homebrew](https://brew.sh), which builds it on your Mac:
+
+```sh
+brew install crispclean/wattbar/wattbar
+ln -sfn "$(brew --prefix wattbar)/WattBar.app" ~/Applications/WattBar.app
+open ~/Applications/WattBar.app
+```
+
+`brew upgrade` updates both the app and the `wattbar` command; quit and reopen the app afterwards.
+
+Or from a clone, which installs `~/Applications/WattBar.app` and `~/.local/bin/wattbar` (add `~/.local/bin` to your `PATH`) and opens the app:
 
 ```sh
 git clone https://github.com/crispclean/wattbar.git
@@ -24,8 +34,6 @@ cd wattbar
 ```
 
 Releases are tagged `vX.Y.Z`; see the [changelog](CHANGELOG.md). `wattbar version` shows what's installed.
-
-This installs `~/Applications/WattBar.app` and `~/.local/bin/wattbar` (add `~/.local/bin` to your `PATH`), and opens the app.
 
 Click the menu bar item, choose **Add devices…**, and add what the network scan finds, or enter an IP address. Then click **Start recording** and tick **Open at login**. **Devices** in the panel's footer reopens the window to add, rename or remove devices.
 

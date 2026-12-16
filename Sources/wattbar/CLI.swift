@@ -447,8 +447,7 @@ func service(_ action: String, interval: Double) throws {
     case "install":
         _ = try configuredDevices()
         _ = try Database(readOnly: false)    // creates it, converting ez1-monitor's history once
-        let program = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
-            .resolvingSymlinksInPath().path
+        let program = LoggerService.stablePath(of: Bundle.main.executablePath ?? CommandLine.arguments[0])
         if try LoggerService.install(program: program, interval: Int(interval)) {
             print("Replaced the old ez1 logger.")
         }

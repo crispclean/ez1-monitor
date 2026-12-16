@@ -11,10 +11,21 @@ public enum LoggerService {
 
     public static var logFile: URL { Paths.dataDirectory.appendingPathComponent("logger.log") }
 
-    /// Where install.sh puts the command, for starting the logger from the app.
+    /// The installed command, for starting the logger from the app: where install.sh
+    /// puts it, or Homebrew's bin (Apple silicon, then Intel).
     public static var installedCommand: String? {
-        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/wattbar").path
-        return FileManager.default.isExecutableFile(atPath: path) ? path : nil
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return ["\(home)/.local/bin/wattbar", "/opt/homebrew/bin/wattbar", "/usr/local/bin/wattbar"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// A path for launchd that survives upgrades: Homebrew keeps each version in its own
+    /// Cellar folder, so a command found there is started through Homebrew's bin instead.
+    public static func stablePath(of executable: String) -> String {
+        let resolved = URL(fileURLWithPath: executable).resolvingSymlinksInPath().path
+        guard let cellar = resolved.range(of: "/Cellar/") else { return resolved }
+        let bin = resolved[..<cellar.lowerBound] + "/bin/" + URL(fileURLWithPath: resolved).lastPathComponent
+        return FileManager.default.isExecutableFile(atPath: String(bin)) ? String(bin) : resolved
     }
 
     public static var isInstalled: Bool { FileManager.default.fileExists(atPath: plist.path) }
