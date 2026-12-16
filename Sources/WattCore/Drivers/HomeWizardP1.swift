@@ -66,7 +66,10 @@ public struct HomeWizardP1: Driver {
             energyIn: d.totalPowerImportKwh,
             energyOut: d.totalPowerExportKwh,
             summary: phases.isEmpty ? nil : phases.joined(separator: " · "),
-            details: details)
+            details: details,
+            demand: d.activePowerAverageW.map {
+                Demand(average: $0, monthPeak: d.montlyPowerPeakW, monthPeakTime: Self.peakTime(d.montlyPowerPeakTimestamp))
+            })
     }
 
     public func info() async throws -> [Detail] {

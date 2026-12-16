@@ -30,6 +30,21 @@ public struct Detail: Sendable, Hashable {
     }
 }
 
+/// Grid demand as a capacity tariff bills it (Belgium): the average power of each
+/// quarter-hour, and the highest one this month.
+public struct Demand: Sendable {
+    /// Average watts so far in the current quarter-hour.
+    public var average: Double
+    public var monthPeak: Double?
+    public var monthPeakTime: Date?
+
+    public init(average: Double, monthPeak: Double? = nil, monthPeakTime: Date? = nil) {
+        self.average = average
+        self.monthPeak = monthPeak
+        self.monthPeakTime = monthPeakTime
+    }
+}
+
 /// A device's state at one moment, in the same shape for every brand.
 ///
 /// Signs and counters by role:
@@ -54,10 +69,12 @@ public struct Reading: Sendable {
     public var summary: String?
     public var details: [Detail]
     public var alarms: [String]
+    /// Grid meters that report quarter-hour demand.
+    public var demand: Demand?
 
     public init(time: Date = .now, power: Double, energyIn: Double? = nil, energyOut: Double? = nil,
                 energyInAtDayStart: Double? = nil, stateOfCharge: Double? = nil, summary: String? = nil,
-                details: [Detail] = [], alarms: [String] = []) {
+                details: [Detail] = [], alarms: [String] = [], demand: Demand? = nil) {
         self.time = time
         self.power = power
         self.energyIn = energyIn
@@ -67,6 +84,7 @@ public struct Reading: Sendable {
         self.summary = summary
         self.details = details
         self.alarms = alarms
+        self.demand = demand
     }
 }
 

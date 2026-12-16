@@ -57,6 +57,9 @@ public struct Live: Sendable {
         return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
     }
 
+    /// Quarter-hour demand, from the first grid meter that reports it.
+    public var demand: Demand? { entries(.grid).lazy.compactMap { $0.reading?.demand }.first }
+
     public var alarms: [String] {
         entries.flatMap { entry in entry.reading?.alarms.map { "\(entry.device.name): \($0)" } ?? [] }
     }

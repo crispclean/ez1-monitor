@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0 (2026-12-16)
+
+- Quarter-hour card in place of Solar today: the current quarter-hour average against this month's peak, which sets the Belgian capacity tariff. It turns orange near the peak and red above it.
+- The Solar card shows today's kWh; the panel split moved to the inverter's "…" menu.
+- The Grid card shows a minus sign when exporting, like the menu bar; the House card says "All from solar" then.
+- The headline reads "self-sufficient today", without the low/good/excellent verdict.
+- `wattbar day` shows hours as 08:00 instead of 08:0.
+- The panel is always dark, warmed at the top while the panels produce, like a system monitor.
+
 ## 2.1.0 (2026-12-16)
 
 - The menu bar panel uses cards, like a system monitor: a headline figure, device chips, cards for solar, house, grid and today's solar, a compact device list with details in its "…" menu, and a footer with buttons.

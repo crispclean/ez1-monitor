@@ -7,6 +7,7 @@ private let solarColor = Color.orange
 private let houseColor = Color.blue
 private let batteryColor = Color.green
 private let gridColor = Color.gray
+private let panelBackground = Color(red: 0.10, green: 0.10, blue: 0.11)
 
 // MARK: - Menu bar label
 
@@ -172,10 +173,17 @@ struct PopoverView: View {
         }
         .padding(14)
         .frame(width: 372)
-        .background(alignment: .top) {
-            LinearGradient(colors: [tint.opacity(0.16), tint.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 320)
+        // Always dark, like a system monitor: near-black, warmed at the top while the
+        // panels produce and cooled at night.
+        .background {
+            ZStack(alignment: .top) {
+                panelBackground
+                LinearGradient(colors: [tint.opacity(0.22), tint.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 380)
+            }
+            .ignoresSafeArea()
         }
+        .environment(\.colorScheme, .dark)
     }
 
     /// Warm while the panels produce, cool otherwise.
@@ -223,21 +231,12 @@ struct PopoverView: View {
         }
         let color = icon == "moon.zzz.fill" ? Color.indigo : icon == "bolt.fill" ? houseColor : solarColor
         if let share = monitor.today?.selfSufficiency {
-            return (icon, color, "\(Int((share * 100).rounded())) %", rating(share))
+            return (icon, color, "\(Int((share * 100).rounded())) %", "self-sufficient today")
         }
         if monitor.has(.solar) {
             return (icon, color, monitor.todaySolar.map { String(format: "%.2f", $0) } ?? "—", "kWh today")
         }
         return (icon, color, monitor.house.map { "\(Int($0.rounded()))" } ?? "—", "W in use")
-    }
-
-    private func rating(_ share: Double) -> String {
-        switch share {
-        case 0.8...: "self-sufficient · excellent"
-        case 0.5..<0.8: "self-sufficient · good"
-        case 0.2..<0.5: "self-sufficient"
-        default: "self-sufficient · low"
-        }
     }
 
     private var chips: some View {
@@ -292,17 +291,17 @@ struct PopoverView: View {
         let today = monitor.today
 
         if monitor.has(.solar) {
-            let solarLine = monitor.live?.entries(.solar).compactMap(\.reading?.summary).joined(separator: " · ")
             cards.append(Metric(title: "Solar", icon: "sun.max", color: solarColor,
                                 badge: monitor.peakSolarToday.map { "Peak \(Format.watts($0))" },
                                 value: w(monitor.power(.solar) ?? 0), unit: "W",
                                 visual: .spark(.solar, solarColor),
-                                footer: Text(monitor.solarOnline ? (solarLine ?? "") : "Asleep without sun")))
+                                footer: Text(monitor.todaySolar.map { String(format: "%.2f kWh today", $0) }
+                                             ?? (monitor.solarOnline ? "" : "Asleep without sun"))))
         }
         if monitor.has(.grid) {
             var share: String?
-            if let s = monitor.power(.solar), let h = monitor.house, h > 0, s > 0 {
-                share = "\(Int(min(100, s / h * 100).rounded())) % solar"
+            if let s = monitor.power(.solar), let h = monitor.house, h > 0, s > 0, s < h {  // all solar: the footer says so
+                share = "\(Int(min(100, s / h * 100).rounded()))% solar"
             }
             cards.append(Metric(title: "House", icon: "house", color: houseColor, badge: share,
                                 value: w(monitor.house), unit: "W", visual: .split(houseSources),
@@ -311,16 +310,11 @@ struct PopoverView: View {
             let phases = monitor.live?.entries(.grid).compactMap(\.reading?.summary).first
             cards.append(Metric(title: "Grid", icon: "bolt", color: .secondary,
                                 badge: grid.map { $0 < 0 ? "Exporting" : "Importing" },
-                                value: w(grid), unit: "W", visual: .spark(.grid, .secondary),
+                                value: grid.map(signed) ?? "—", unit: "W", visual: .spark(.grid, .secondary),
                                 footer: Text(phases ?? "From and to the grid")))
         }
-        if monitor.has(.solar) {
-            let best = max(monitor.days.compactMap(\.solar).max() ?? 0, monitor.todaySolar ?? 0)
-            let fraction = best > 0 ? (monitor.todaySolar ?? 0) / best : 0
-            cards.append(Metric(title: "Solar today", icon: "calendar", color: solarColor,
-                                value: monitor.todaySolar.map { String(format: "%.2f", $0) } ?? "—", unit: "kWh",
-                                visual: .bar(fraction, solarColor),
-                                footer: Text(best > 0 ? "Best this week \(Format.kWh(best))" : "No history yet")))
+        if let demand = monitor.live?.demand {
+            cards.append(demandCard(demand))
         }
         if monitor.has(.battery) {
             let p = monitor.power(.battery)
@@ -332,6 +326,26 @@ struct PopoverView: View {
                                 footer: Text(p.map { "\(Format.watts(abs($0))) \($0 < 0 ? "to the house" : "stored")" } ?? "Offline")))
         }
         return cards
+    }
+
+    /// The capacity tariff bills the month's highest quarter-hour average, at least 2.5 kW
+    /// (Flanders). The bar shows how close this quarter-hour comes to that.
+    private func demandCard(_ d: Demand) -> Metric {
+        let limit = max(d.monthPeak ?? 0, 2500)
+        let fraction = d.average / limit
+        let color: Color = d.average > limit ? .red : fraction > 0.8 ? solarColor : houseColor
+        var footer = d.monthPeak.map { String(format: "Month peak %.2f kW", $0 / 1000) } ?? "No peak yet this month"
+        if d.average > limit {
+            footer = "New month peak"
+        } else if fraction > 0.8 {
+            footer = "Close to the month peak"
+        } else if let t = d.monthPeakTime {
+            footer += " · " + t.formatted(.dateTime.day().month(.abbreviated))
+        }
+        return Metric(title: "Quarter-hour", icon: "gauge.with.needle", color: color,
+                      value: "\(Int(d.average.rounded()))", unit: "W avg",
+                      visual: .bar(fraction, color),
+                      footer: fraction > 0.8 ? Text(footer).foregroundStyle(color) : Text(footer))
     }
 
     /// Where the house's power comes from right now: own solar, the grid, the battery.
@@ -351,6 +365,9 @@ struct PopoverView: View {
     /// "91 W solar + 176 W grid", coloured like the bar above it.
     private var houseFooter: Text {
         let p = houseParts
+        if let grid = monitor.power(.grid), grid < 0, p.battery == 0 {
+            return Text("All from solar, \(Int(-grid.rounded())) W to the grid").foregroundStyle(solarColor)
+        }
         var parts: [Text] = []
         if monitor.has(.solar) { parts.append(Text("\(Int(p.solar.rounded())) W solar").foregroundStyle(solarColor)) }
         parts.append(Text("\(Int(p.grid.rounded())) W grid").foregroundStyle(.secondary))
@@ -620,6 +637,7 @@ struct PopoverView: View {
     private func deviceMenu(_ entry: Live.Entry) -> some View {
         Menu {
             if let reading = entry.reading {
+                if let summary = reading.summary { Text(summary) }
                 ForEach(reading.details, id: \.self) { d in
                     Text("\(d.label): \(d.value)\(d.warning ? " ⚠️" : "")")
                 }
@@ -800,7 +818,7 @@ private struct Badge: View {
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(.secondary)
             .lineLimit(1)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 5)
             .padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.08)))
     }

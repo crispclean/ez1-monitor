@@ -264,6 +264,13 @@ func history(days count: Int) throws {
     }
 }
 
+/// "08:00"; the date-time style drops the minutes' leading zero ("08:0").
+let hourFormat: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm"
+    return f
+}()
+
 func day(_ argument: String?) throws {
     var date = Date.now
     if let argument {
@@ -283,14 +290,14 @@ func day(_ argument: String?) throws {
         let top = hours.compactMap(\.used).max() ?? 0
         print("hour " + ["solar", "import", "export", "used"].map { pad($0, 8, left: true) }.joined() + "   (Wh)")
         for h in hours {
-            print(h.start.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()) + wh(h.solar) + wh(h.imported)
+            print(hourFormat.string(from: h.start) + wh(h.solar) + wh(h.imported)
                   + wh(h.exported) + wh(h.used) + "  " + bar(h.used ?? 0, top, width: 20))
         }
     } else {
         let top = hours.compactMap(\.solar).max() ?? 0
         print("hour    solar     peak")
         for h in hours {
-            print(h.start.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()) + wh(h.solar) + " Wh"
+            print(hourFormat.string(from: h.start) + wh(h.solar) + " Wh"
                   + pad(h.peak[.solar].map { Format.watts($0) } ?? "—", 8, left: true) + "  " + bar(h.solar ?? 0, top))
         }
     }
