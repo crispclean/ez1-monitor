@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.0 (2026-12-16)
+
+- Huawei SUN2000 inverters (`huawei-sun2000`), read locally over Modbus-TCP through the SDongle: power, today's and lifetime yield, DC input and status, with faults as alarms. Not yet tested on a real inverter; not found by the network scan yet, so add it by IP address (`host` or `host:6607`).
+- Modbus requests go through Apple's `/usr/bin/nc`, which macOS Local Network privacy lets through, like `curl`.
+
 ## 2.4.0 (2026-12-16)
 
 - Ready-made app: `brew install --cask crispclean/wattbar/wattbar` installs WattBar.app in Applications and the `wattbar` command, for Apple silicon and Intel. No Xcode needed.

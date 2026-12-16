@@ -10,6 +10,7 @@ WattBar thinks in **roles**, not brands: *solar*, *grid* and *battery*. Each dev
 |---|---|---|---|
 | APsystems EZ1 microinverter | `apsystems-ez1` | solar | *Local Mode* on in the AP EasyPower app (Settings → Local Mode → Continuous) |
 | HomeWizard P1 Meter | `homewizard-p1` | grid | *Local API* on in the HomeWizard Energy app (Settings → Meters → your meter) |
+| Huawei SUN2000 inverter *(new, not yet tested on a real inverter)* | `huawei-sun2000` | solar | *Modbus-TCP* on for the SDongle, in the FusionSolar app with the installer login (Device commissioning → Settings → Communication configuration → Dongle parameter settings → Modbus-TCP: Enable (unrestricted)). Not found by the scan yet: add it by IP address. |
 
 With a grid meter you also see house consumption, how much your own panels cover, and, in Belgium, the quarter-hour average and monthly peak behind the capacity tariff.
 
@@ -156,7 +157,7 @@ Requests go through `/usr/bin/curl` rather than URLSession, because macOS Local 
 
 ## Security
 
-The EZ1 (port 8050) and the P1 Meter ([API docs](https://api-documentation.homewizard.com/)) have no authentication: anyone on your network can read them and switch the inverter off. Don't port-forward them; use a VPN to reach home.
+The EZ1 (port 8050) and the P1 Meter ([API docs](https://api-documentation.homewizard.com/)) have no authentication: anyone on your network can read them and switch the inverter off. Don't port-forward them; use a VPN to reach home. Huawei's Modbus-TCP has no authentication either, and also accepts commands, so the same applies.
 
 ## Upgrading from ez1-monitor
 
