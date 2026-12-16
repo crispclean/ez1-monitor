@@ -37,3 +37,43 @@ private func frame(_ values: [Int: UInt32], status: UInt16) -> [UInt8] {
     #expect(Modbus.request(unit: 1, address: 32064, count: 52) == [0, 1, 0, 0, 0, 6, 1, 3, 0x7D, 0x40, 0, 52])
     #expect(throws: DeviceError.self) { try Modbus.registers(from: [0, 1, 0, 0, 0, 3, 1, 0x83, 2], count: 52) }
 }
+
+private func registers(first: Int, count: Int, _ values: [Int: Int32], _ words: [Int: UInt16] = [:]) -> [UInt16] {
+    var regs = [UInt16](repeating: 0, count: count)
+    for (address, v) in values {
+        let u = UInt32(bitPattern: v)
+        regs[address - first] = UInt16(u >> 16)
+        regs[address - first + 1] = UInt16(u & 0xFFFF)
+    }
+    for (address, w) in words { regs[address - first] = w }
+    return regs
+}
+
+@Test func huaweiMeterFlipsToImportPositive() throws {
+    // Huawei: feeding 300 W into the grid is +300; phase A exports, B and C import.
+    let regs = registers(first: HuaweiMeter.first, count: HuaweiMeter.count,
+                         [37113: 300, 37119: 12_345, 37121: 67_890, 37132: 500, 37134: -150, 37136: -50],
+                         [37100: 1])
+    let r = try HuaweiMeter.reading(from: regs)
+    #expect(r.power == -300)            // WattBar: exporting is negative
+    #expect(r.energyIn == 678.9)        // imported kWh
+    #expect(r.energyOut == 123.45)      // exported kWh
+    #expect(r.summary == "L1 −500 W · L2 150 W · L3 50 W")
+}
+
+@Test func huaweiMeterOffline() {
+    let regs = registers(first: HuaweiMeter.first, count: HuaweiMeter.count, [:], [37100: 0])
+    #expect(throws: DeviceError.self) { try HuaweiMeter.reading(from: regs) }
+}
+
+@Test func huaweiBatteryReading() throws {
+    let regs = registers(first: HuaweiLuna2000.first, count: HuaweiLuna2000.count,
+                         [37765: -850, 37780: 150_000, 37782: 140_000, 37784: 520, 37786: 310],
+                         [37760: 675, 37762: 2])
+    let r = try HuaweiLuna2000.reading(from: regs)
+    #expect(r.power == -850)            // discharging
+    #expect(r.stateOfCharge == 67.5)
+    #expect(r.energyIn == 1_500)
+    #expect(r.energyOut == 1_400)
+    #expect(r.summary == "Running")
+}

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.0 (2026-12-16)
+
+- Huawei power meter (`huawei-meter`, grid) and LUNA2000 battery (`huawei-luna2000`), read through a SUN2000's dongle: add them with the inverter's IP address. Grid power, per-phase power and import/export counters; battery charge level, charging power and counters. Not yet tested on a real installation.
+- Watt values use a real minus sign everywhere, e.g. phases "L1 −83 W".
+
 ## 2.5.0 (2026-12-16)
 
 - Huawei SUN2000 inverters (`huawei-sun2000`), read locally over Modbus-TCP through the SDongle: power, today's and lifetime yield, DC input and status, with faults as alarms. Not yet tested on a real inverter; not found by the network scan yet, so add it by IP address (`host` or `host:6607`).

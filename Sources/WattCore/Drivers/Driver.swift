@@ -50,7 +50,7 @@ public protocol PowerControl: Driver {
 
 public enum Drivers {
     public static var all: [any Driver.Type] {
-        [APsystemsEZ1.self, HomeWizardP1.self, HuaweiSUN2000.self]
+        [APsystemsEZ1.self, HomeWizardP1.self, HuaweiSUN2000.self, HuaweiMeter.self, HuaweiLuna2000.self]
     }
 
     public static func type(for kind: String) -> (any Driver.Type)? {

@@ -97,7 +97,11 @@ public struct DeviceError: LocalizedError, Sendable {
 // MARK: - Formatting shared by the CLI and the app
 
 public enum Format {
-    public static func watts(_ w: Double) -> String { "\(Int(w.rounded())) W" }
+    /// "−40 W" with a real minus sign, like the menu bar.
+    public static func watts(_ w: Double) -> String {
+        let v = Int(w.rounded())
+        return v < 0 ? "−\(-v) W" : "\(v) W"
+    }
 
     public static func kWh(_ v: Double, digits: Int = 2) -> String {
         String(format: "%.\(digits)f kWh", v)

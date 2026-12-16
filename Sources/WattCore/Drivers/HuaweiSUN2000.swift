@@ -33,12 +33,16 @@ public struct HuaweiSUN2000: Driver {
     ]
 
     public func read() async throws -> Reading {
-        let (hostName, port) = Self.split(host)
+        try Self.reading(from: try await Self.registers(host: host, first: Self.first, count: Self.count))
+    }
+
+    /// Registers from the inverter, trying each unit id the dongle may answer on.
+    static func registers(host: String, first: Int, count: Int) async throws -> [UInt16] {
+        let (hostName, port) = split(host)
         var failure: Error = DeviceError("no answer")
-        for unit in Self.units {
+        for unit in units {
             do {
-                let regs = try await Modbus.read(host: hostName, port: port, unit: unit, address: Self.first, count: Self.count)
-                return try Self.reading(from: regs)
+                return try await Modbus.read(host: hostName, port: port, unit: unit, address: first, count: count)
             } catch { failure = error }
         }
         throw failure
@@ -68,6 +72,77 @@ public struct HuaweiSUN2000: Driver {
     static func split(_ host: String) -> (String, Int) {
         let parts = host.split(separator: ":", maxSplits: 1).map(String.init)
         return (parts[0], parts.count > 1 ? Int(parts[1]) ?? 502 : 502)
+    }
+}
+
+/// The Huawei power meter (DTSU666-H and the like) wired to a SUN2000, read through
+/// the same dongle: add it with the inverter's address. Huawei counts feed-in as
+/// positive; WattBar's grid role counts import as positive, so the signs flip here.
+public struct HuaweiMeter: Driver {
+    public static let kind = "huawei-meter"
+    public static let title = "Huawei power meter"
+    public static let role = Role.grid
+    public static let hint = HuaweiSUN2000.hint + " Use the inverter's address; the meter must be connected to it."
+
+    let host: String
+    public init(host: String) { self.host = host }
+
+    static let first = 37100, count = 38   // 37100 status … 37137 phase C power
+
+    public func read() async throws -> Reading {
+        try Self.reading(from: try await HuaweiSUN2000.registers(host: host, first: Self.first, count: Self.count))
+    }
+
+    static func reading(from r: [UInt16]) throws -> Reading {
+        guard r.count == count else { throw DeviceError("unexpected response") }
+        func i32(_ address: Int) -> Double {
+            Double(Int32(bitPattern: UInt32(r[address - first]) << 16 | UInt32(r[address - first + 1])))
+        }
+        guard r[37100 - first] == 1 else { throw DeviceError("the inverter reports its power meter offline") }
+        let exported = i32(37119) / 100, imported = i32(37121) / 100   // kWh
+        let phases = [37132, 37134, 37136].enumerated().map { i, address in "L\(i + 1) \(Format.watts(-i32(address)))" }
+        return Reading(
+            power: -i32(37113),
+            energyIn: imported,
+            energyOut: exported,
+            summary: phases.joined(separator: " · "),
+            details: [Detail("Meter", "\(Format.kWh(imported, digits: 1)) imported · \(Format.kWh(exported, digits: 1)) exported")])
+    }
+}
+
+/// A Huawei LUNA2000 battery on a SUN2000, read through the same dongle: add it with
+/// the inverter's address.
+public struct HuaweiLuna2000: Driver {
+    public static let kind = "huawei-luna2000"
+    public static let title = "Huawei LUNA2000"
+    public static let role = Role.battery
+    public static let hint = HuaweiSUN2000.hint + " Use the inverter's address; the battery must be connected to it."
+
+    let host: String
+    public init(host: String) { self.host = host }
+
+    static let first = 37760, count = 28   // 37760 charge level … 37787 discharged today
+
+    static let states: [UInt16: String] = [0: "Offline", 1: "Standby", 2: "Running", 3: "Fault", 4: "Sleep"]
+
+    public func read() async throws -> Reading {
+        try Self.reading(from: try await HuaweiSUN2000.registers(host: host, first: Self.first, count: Self.count))
+    }
+
+    static func reading(from r: [UInt16]) throws -> Reading {
+        guard r.count == count else { throw DeviceError("unexpected response") }
+        func u32(_ address: Int) -> Double { Double(UInt32(r[address - first]) << 16 | UInt32(r[address - first + 1])) }
+        let watts = Double(Int32(bitPattern: UInt32(u32(37765))))       // + charging, − discharging
+        let status = r[37762 - first]
+        let state = states[status] ?? "Status \(status)"
+        return Reading(
+            power: watts,
+            energyIn: u32(37780) / 100,                                 // charged, kWh
+            energyOut: u32(37782) / 100,                                // discharged, kWh
+            stateOfCharge: Double(r[37760 - first]) / 10,
+            summary: state,
+            details: [Detail("Today", "\(Format.kWh(u32(37784) / 100)) charged · \(Format.kWh(u32(37786) / 100)) discharged")],
+            alarms: status == 3 ? ["Battery fault"] : [])
     }
 }
 

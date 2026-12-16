@@ -10,7 +10,11 @@ WattBar thinks in **roles**, not brands: *solar*, *grid* and *battery*. Each dev
 |---|---|---|---|
 | APsystems EZ1 microinverter | `apsystems-ez1` | solar | *Local Mode* on in the AP EasyPower app (Settings → Local Mode → Continuous) |
 | HomeWizard P1 Meter | `homewizard-p1` | grid | *Local API* on in the HomeWizard Energy app (Settings → Meters → your meter) |
-| Huawei SUN2000 inverter *(new, not yet tested on a real inverter)* | `huawei-sun2000` | solar | *Modbus-TCP* on for the SDongle, in the FusionSolar app with the installer login (Device commissioning → Settings → Communication configuration → Dongle parameter settings → Modbus-TCP: Enable (unrestricted)). Not found by the scan yet: add it by IP address. |
+| Huawei SUN2000 inverter | `huawei-sun2000` | solar | *Modbus-TCP* on for the SDongle, in the FusionSolar app with the installer login (Device commissioning → Settings → Communication configuration → Dongle parameter settings → Modbus-TCP: Enable (unrestricted)) |
+| Huawei power meter, on a SUN2000 | `huawei-meter` | grid | As the SUN2000; add it with the inverter's IP address |
+| Huawei LUNA2000 battery, on a SUN2000 | `huawei-luna2000` | battery | As the SUN2000; add it with the inverter's IP address |
+
+The Huawei kinds are new and not yet tested on a real installation, and the network scan doesn't find them yet: add them by IP address, e.g. `wattbar devices add huawei-sun2000 192.168.1.50` (or `192.168.1.50:6607` on the inverter's own Wi-Fi), then `huawei-meter` and `huawei-luna2000` with the same address.
 
 With a grid meter you also see house consumption, how much your own panels cover, and, in Belgium, the quarter-hour average and monthly peak behind the capacity tariff.
 
