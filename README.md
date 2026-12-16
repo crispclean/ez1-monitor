@@ -2,7 +2,7 @@
 
 Your home's solar production, grid import and export, and consumption in your Mac's menu bar, read straight from the devices on your network. No cloud, no account. Comes with `wattbar`, a command-line tool with history and a background logger.
 
-<img src="docs/menubar.png" width="372" alt="WattBar menu bar panel">
+<img src="docs/panel.png" width="372" alt="WattBar menu bar panel">
 
 WattBar thinks in **roles**, not brands: *solar*, *grid* and *battery*. Each device has a small driver for its local API, so everything else works the same whatever hardware you have.
 
