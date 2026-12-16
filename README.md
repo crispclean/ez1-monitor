@@ -15,17 +15,15 @@ With a grid meter you also see house consumption, how much your own panels cover
 
 ## Install
 
-Requires macOS 14+ and Xcode or the Swift toolchain. With [Homebrew](https://brew.sh), which builds it on your Mac:
+Requires macOS 14 or later. With [Homebrew](https://brew.sh):
 
 ```sh
-brew install crispclean/wattbar/wattbar
-ln -sfn "$(brew --prefix wattbar)/WattBar.app" ~/Applications/WattBar.app
-open ~/Applications/WattBar.app
+brew install --cask crispclean/wattbar/wattbar
 ```
 
-`brew upgrade` updates both the app and the `wattbar` command; quit and reopen the app afterwards.
+This puts WattBar in Applications and the `wattbar` command on your `PATH`. WattBar isn't notarized by Apple, so the first time you open it macOS says it can't verify the app: click **Done**, then **System Settings → Privacy & Security → Open Anyway**. `brew upgrade` keeps it current.
 
-Or from a clone, which installs `~/Applications/WattBar.app` and `~/.local/bin/wattbar` (add `~/.local/bin` to your `PATH`) and opens the app:
+Or build it yourself (needs Xcode), which installs `~/Applications/WattBar.app` and `~/.local/bin/wattbar`:
 
 ```sh
 git clone https://github.com/crispclean/wattbar.git

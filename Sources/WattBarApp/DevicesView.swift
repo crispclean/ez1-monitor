@@ -93,7 +93,7 @@ final class DeviceEditor {
 
     func startRecording() {
         guard let command = LoggerService.installedCommand else {
-            message = ("Install the wattbar command first: brew install crispclean/wattbar/wattbar, "
+            message = ("Install the wattbar command first: brew install --cask crispclean/wattbar/wattbar, "
                        + "or ./install.sh in the project folder.", true)
             return
         }

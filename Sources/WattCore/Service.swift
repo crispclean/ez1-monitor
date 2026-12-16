@@ -11,12 +11,19 @@ public enum LoggerService {
 
     public static var logFile: URL { Paths.dataDirectory.appendingPathComponent("logger.log") }
 
-    /// The installed command, for starting the logger from the app: where install.sh
-    /// puts it, or Homebrew's bin (Apple silicon, then Intel).
+    /// The installed command, for starting the logger from the app: inside the app
+    /// itself, where install.sh puts it, or Homebrew's bin (Apple silicon, then Intel).
     public static var installedCommand: String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return ["\(home)/.local/bin/wattbar", "/opt/homebrew/bin/wattbar", "/usr/local/bin/wattbar"]
+        return [bundledCommand, "\(home)/.local/bin/wattbar", "/opt/homebrew/bin/wattbar", "/usr/local/bin/wattbar"]
+            .compactMap { $0 }
             .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// The command inside WattBar.app (release builds), which moves with the app.
+    static var bundledCommand: String? {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return nil }
+        return Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/wattbar").path
     }
 
     /// A path for launchd that survives upgrades: Homebrew keeps each version in its own

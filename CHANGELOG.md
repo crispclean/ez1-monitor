@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.0 (2026-12-16)
+
+- Ready-made app: `brew install --cask crispclean/wattbar/wattbar` installs WattBar.app in Applications and the `wattbar` command, for Apple silicon and Intel. No Xcode needed.
+- The `wattbar` command ships inside the app (Contents/Helpers); the app starts the logger with it.
+- Bundle identifier `io.github.crispclean.wattbar` (was `local.wattbar.app`): tick *Open at login* again after updating.
+- `scripts/release.sh` builds, signs and publishes a release and updates the cask.
+
 ## 2.3.0 (2026-12-16)
 
 - Install with Homebrew: `brew install crispclean/wattbar/wattbar`.
