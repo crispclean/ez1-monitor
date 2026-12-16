@@ -6,53 +6,111 @@ import WattCore
 private let solarColor = Color.orange
 private let houseColor = Color.blue
 private let batteryColor = Color.green
+private let gridColor = Color.gray
 
 // MARK: - Menu bar label
 
+/// How the menu bar item arranges its values.
+enum MenuBarLayout: String, CaseIterable {
+    case horizontal, vertical
+
+    static let key = "menuBarLayout"
+    var title: String { rawValue.capitalized }
+}
+
 struct MenuLabel: View {
     let monitor: Monitor
+    @AppStorage(MenuBarLayout.key) private var layout = MenuBarLayout.horizontal
 
     var body: some View {
         // A menu bar item flattens text with inline icons to plain text, dropping the
         // icons, so the whole label is drawn into one template image instead.
-        Image(nsImage: Self.image(for: monitor))
+        Image(nsImage: Self.image(for: monitor, layout: layout))
             .accessibilityLabel(accessibilityText)
     }
 
-    static func image(for monitor: Monitor) -> NSImage {
-        let content = HStack(spacing: 3) {
-            if monitor.has(.solar) {
-                if let w = monitor.power(.solar) {
-                    Image(systemName: w > 0 ? "sun.max.fill" : "sun.horizon.fill")
-                    Text(Format.watts(w))
-                } else {
-                    Image(systemName: "moon.zzz.fill")
-                }
-            }
-            if let w = monitor.power(.grid) {
-                Image(systemName: "bolt.fill")
-                    .font(.system(size: 10, weight: .medium))
-                    .padding(.leading, monitor.has(.solar) ? 6 : 0)
-                Text("\(signed(w)) W")
-            }
-            if monitor.has(.battery), let soc = monitor.live?.stateOfCharge {
-                Image(systemName: batteryIcon(soc)).padding(.leading, 6)
-                Text("\(Int(soc)) %")
-            }
-            if monitor.devices.isEmpty {
-                Image(systemName: "bolt.horizontal.circle")
+    /// One value in the menu bar: an icon and its text, or an icon alone.
+    private struct Item: Identifiable {
+        let icon: String
+        let text: String?
+        var iconSize: CGFloat?
+        var id: String { icon }
+    }
+
+    private static func items(for monitor: Monitor) -> [Item] {
+        var items: [Item] = []
+        if monitor.has(.solar) {
+            if let w = monitor.power(.solar) {
+                items.append(Item(icon: w > 0 ? "sun.max.fill" : "sun.horizon.fill", text: Format.watts(w)))
+            } else {
+                items.append(Item(icon: "moon.zzz.fill", text: nil))
             }
         }
-        .font(.system(size: 13, weight: .medium))
+        if let w = monitor.power(.grid) {
+            items.append(Item(icon: "bolt.fill", text: "\(signed(w)) W", iconSize: 10))
+        }
+        if monitor.has(.battery), let soc = monitor.live?.stateOfCharge {
+            items.append(Item(icon: batteryIcon(soc), text: "\(Int(soc)) %"))
+        }
+        if monitor.devices.isEmpty {
+            items.append(Item(icon: "bolt.horizontal.circle", text: nil))
+        }
+        return items
+    }
+
+    static func image(for monitor: Monitor, layout: MenuBarLayout = .horizontal) -> NSImage {
+        let items = items(for: monitor)
+        let content = Group {
+            if layout == .vertical, items.count > 1 {
+                stacked(items)
+            } else {
+                HStack(spacing: 3) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                        Image(systemName: item.icon)
+                            .font(item.iconSize.map { .system(size: $0, weight: .medium) })
+                            .padding(.leading, i > 0 ? 6 : 0)
+                        if let text = item.text { Text(text) }
+                    }
+                }
+                .font(.system(size: 13, weight: .medium))
+                .padding(.vertical, 1)
+            }
+        }
         .monospacedDigit()
         .foregroundStyle(.black)
-        .padding(.vertical, 1)
 
         let renderer = ImageRenderer(content: content)
         renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
         let image = renderer.nsImage ?? NSImage()
         image.isTemplate = true  // follows the menu bar's light/dark appearance
         return image
+    }
+
+    /// Two values above each other, right-aligned, like a network speed meter; a
+    /// third (the battery) goes beside them.
+    private static func stacked(_ items: [Item]) -> some View {
+        let column = Array(items.prefix(2)), rest = Array(items.dropFirst(2))
+        return HStack(spacing: 6) {
+            Grid(alignment: .trailing, horizontalSpacing: 3, verticalSpacing: -1) {
+                ForEach(column) { item in
+                    GridRow {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 8, weight: .semibold))
+                            .frame(width: 10)   // icons differ in width; centre them in one column
+                        Text(item.text ?? "—")
+                    }
+                }
+            }
+            .font(.system(size: 10, weight: .semibold))
+            ForEach(rest) { item in
+                HStack(spacing: 3) {
+                    Image(systemName: item.icon)
+                    if let text = item.text { Text(text) }
+                }
+                .font(.system(size: 13, weight: .medium))
+            }
+        }
+        .frame(height: 22)
     }
 
     private var accessibilityText: String {
@@ -89,7 +147,13 @@ func batteryIcon(_ soc: Double) -> String {
 struct PopoverView: View {
     let monitor: Monitor
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var showWeek = false
+    @State private var showWeek: Bool
+
+    init(monitor: Monitor, showWeek: Bool = false) {
+        self.monitor = monitor
+        _showWeek = State(initialValue: showWeek)
+    }
+    @AppStorage(MenuBarLayout.key) private var menuBarLayout = MenuBarLayout.horizontal
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -209,6 +273,8 @@ struct PopoverView: View {
     private enum Visual {
         case spark(PowerPoint.Series, Color)
         case bar(Double, Color)
+        /// Parts of a whole, side by side: what supplies the house.
+        case split([(Double, Color)])
     }
 
     private struct Metric {
@@ -217,14 +283,13 @@ struct PopoverView: View {
         var badge: String?
         let value, unit: String
         let visual: Visual
-        let footer: String
+        let footer: Text
     }
 
     private var metrics: [Metric] {
         func w(_ v: Double?) -> String { v.map { "\(Int(abs($0).rounded()))" } ?? "—" }
         var cards: [Metric] = []
         let today = monitor.today
-        let star = today?.flows[.grid]?.partial == true ? "*" : ""
 
         if monitor.has(.solar) {
             let solarLine = monitor.live?.entries(.solar).compactMap(\.reading?.summary).joined(separator: " · ")
@@ -232,7 +297,7 @@ struct PopoverView: View {
                                 badge: monitor.peakSolarToday.map { "Peak \(Format.watts($0))" },
                                 value: w(monitor.power(.solar) ?? 0), unit: "W",
                                 visual: .spark(.solar, solarColor),
-                                footer: monitor.solarOnline ? (solarLine ?? "") : "Asleep without sun"))
+                                footer: Text(monitor.solarOnline ? (solarLine ?? "") : "Asleep without sun")))
         }
         if monitor.has(.grid) {
             var share: String?
@@ -240,23 +305,22 @@ struct PopoverView: View {
                 share = "\(Int(min(100, s / h * 100).rounded())) % solar"
             }
             cards.append(Metric(title: "House", icon: "house", color: houseColor, badge: share,
-                                value: w(monitor.house), unit: "W", visual: .spark(.house, houseColor),
-                                footer: today?.used.map { "\(Format.kWh($0))\(star) used today" } ?? "In use now"))
+                                value: w(monitor.house), unit: "W", visual: .split(houseSources),
+                                footer: houseFooter))
             let grid = monitor.power(.grid)
             let phases = monitor.live?.entries(.grid).compactMap(\.reading?.summary).first
             cards.append(Metric(title: "Grid", icon: "bolt", color: .secondary,
                                 badge: grid.map { $0 < 0 ? "Exporting" : "Importing" },
                                 value: w(grid), unit: "W", visual: .spark(.grid, .secondary),
-                                footer: phases ?? "From and to the grid"))
+                                footer: Text(phases ?? "From and to the grid")))
         }
         if monitor.has(.solar) {
             let best = max(monitor.days.compactMap(\.solar).max() ?? 0, monitor.todaySolar ?? 0)
             let fraction = best > 0 ? (monitor.todaySolar ?? 0) / best : 0
             cards.append(Metric(title: "Solar today", icon: "calendar", color: solarColor,
-                                badge: monitor.lifetimeSolar.map { "\(Format.kWh($0, digits: 1)) total" },
                                 value: monitor.todaySolar.map { String(format: "%.2f", $0) } ?? "—", unit: "kWh",
                                 visual: .bar(fraction, solarColor),
-                                footer: best > 0 ? "Best this week \(Format.kWh(best))" : "No history yet"))
+                                footer: Text(best > 0 ? "Best this week \(Format.kWh(best))" : "No history yet")))
         }
         if monitor.has(.battery) {
             let p = monitor.power(.battery)
@@ -265,9 +329,33 @@ struct PopoverView: View {
                                 badge: p.map { $0 < -5 ? "Discharging" : $0 > 5 ? "Charging" : "Idle" },
                                 value: soc.map { "\(Int($0))" } ?? "—", unit: "%",
                                 visual: .bar((soc ?? 0) / 100, batteryColor),
-                                footer: p.map { "\(Format.watts(abs($0))) \($0 < 0 ? "to the house" : "stored")" } ?? "Offline"))
+                                footer: Text(p.map { "\(Format.watts(abs($0))) \($0 < 0 ? "to the house" : "stored")" } ?? "Offline")))
         }
         return cards
+    }
+
+    /// Where the house's power comes from right now: own solar, the grid, the battery.
+    private var houseParts: (solar: Double, grid: Double, battery: Double) {
+        let house = monitor.house ?? 0
+        let solar = min(max(0, monitor.power(.solar) ?? 0), house)
+        let grid = max(0, monitor.power(.grid) ?? 0)
+        let battery = max(0, -(monitor.power(.battery) ?? 0))
+        return (solar, grid, battery)
+    }
+
+    private var houseSources: [(Double, Color)] {
+        let p = houseParts
+        return [(p.solar, solarColor), (p.grid, gridColor), (p.battery, batteryColor)].filter { $0.0 > 0 }
+    }
+
+    /// "91 W solar + 176 W grid", coloured like the bar above it.
+    private var houseFooter: Text {
+        let p = houseParts
+        var parts: [Text] = []
+        if monitor.has(.solar) { parts.append(Text("\(Int(p.solar.rounded())) W solar").foregroundStyle(solarColor)) }
+        parts.append(Text("\(Int(p.grid.rounded())) W grid").foregroundStyle(.secondary))
+        if p.battery > 0 { parts.append(Text("\(Int(p.battery.rounded())) W battery").foregroundStyle(batteryColor)) }
+        return parts.dropFirst().reduce(parts[0]) { $0 + Text(" + ").foregroundStyle(.secondary) + $1 }
     }
 
     private var metricGrid: some View {
@@ -290,9 +378,9 @@ struct PopoverView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 5) {
                     Image(systemName: m.icon).foregroundStyle(m.color == .secondary ? Color.secondary : m.color)
-                    Text(m.title).lineLimit(1)
+                    Text(m.title).lineLimit(1).fixedSize()
                     Spacer(minLength: 0)
-                    if let badge = m.badge { Badge(text: badge).fixedSize() }
+                    if let badge = m.badge { Badge(text: badge) }
                 }
                 .font(.system(size: 13, weight: .medium))
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
@@ -306,10 +394,11 @@ struct PopoverView: View {
                     switch m.visual {
                     case .spark(let series, let color): sparkline(series, color)
                     case .bar(let fraction, let color): ProgressBar(fraction: fraction, color: color)
+                    case .split(let parts): SplitBar(parts: parts)
                     }
                 }
                 .frame(height: 24)
-                Text(m.footer)
+                m.footer
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -358,8 +447,43 @@ struct PopoverView: View {
                     Badge(text: showWeek ? (monitor.days.contains { $0.used != nil } ? "kWh used" : "kWh") : "W")
                 }
                 if showWeek { weekChart } else { todayChart }
+                Divider()
+                HStack(spacing: 0) { ForEach(periodStats, id: \.label) { stat($0.value, $0.label) } }
+                if !showWeek, monitor.has(.grid), monitor.today?.flows[.grid]?.partial == true {
+                    Text("* Logging started during today, so today's grid totals are incomplete.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
+    }
+
+    /// Totals for what the chart shows: today since midnight, or the last 7 days.
+    private var periodStats: [(value: String, label: String)] {
+        func kWh(_ v: Double?, _ mark: String = "") -> String { v.map { String(format: "%.2f", $0) + mark } ?? "—" }
+        func sum(_ values: [Double?]) -> Double? {
+            let known = values.compactMap { $0 }
+            return known.isEmpty ? nil : known.reduce(0, +)
+        }
+        let days = monitor.days
+        if monitor.has(.grid) {
+            if showWeek {
+                return [(kWh(sum(days.map(\.imported))), "kWh imported"), (kWh(sum(days.map(\.exported))), "kWh exported"),
+                        (kWh(sum(days.map(\.used))), "kWh used")]
+            }
+            let t = monitor.today
+            let star = t?.flows[.grid]?.partial == true ? "*" : ""
+            return [(kWh(t?.imported, star), "kWh imported"), (kWh(t?.exported, star), "kWh exported"),
+                    (kWh(t?.used, star), "kWh used")]
+        }
+        if showWeek {
+            let solar = days.compactMap(\.solar)
+            return [(kWh(sum(solar)), "kWh solar"), (kWh(solar.max()), "kWh best day"),
+                    (kWh(solar.isEmpty ? nil : solar.reduce(0, +) / Double(solar.count)), "kWh a day")]
+        }
+        return [(kWh(monitor.todaySolar), "kWh solar"),
+                (monitor.peakSolarToday.map { "\(Int($0))" } ?? "—", "W peak"),
+                (monitor.lifetimeSolar.map { String(format: "%.1f", $0) } ?? "—", "kWh lifetime")]
     }
 
     @ViewBuilder
@@ -424,9 +548,22 @@ struct PopoverView: View {
                         .foregroundStyle(by: .value("Source", "From grid"))
                         .cornerRadius(2)
                 }
+                // The day's total above its bar.
+                let total = usage ? (d.fromOwn ?? d.solar ?? 0) + (d.imported ?? 0) : d.solar ?? 0
+                if total > 0 {
+                    PointMark(x: .value("Day", d.start, unit: .day), y: .value("kWh", total))
+                        .opacity(0)
+                        .annotation(position: .top, spacing: 2) {
+                            Text(String(format: total < 10 ? "%.1f" : "%.0f", total))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                }
             }
+            .chartYScale(domain: 0...(weekMax * 1.25))
             .chartForegroundStyleScale(domain: usage ? [own, "From grid"] : [own],
-                                       range: usage ? [solarColor, houseColor.opacity(0.7)] : [solarColor])
+                                       range: usage ? [solarColor, gridColor] : [solarColor])
             .chartLegend(usage ? .visible : .hidden)
             .chartLegend(position: .top, alignment: .leading, spacing: 6)
             .chartXScale(domain: weekDomain)
@@ -437,7 +574,7 @@ struct PopoverView: View {
             .chartXAxis { AxisMarks(values: .stride(by: .day)) {
                 AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
             } }
-            .frame(height: 90)
+            .frame(height: 110)
         }
     }
 
@@ -537,15 +674,7 @@ struct PopoverView: View {
         Card(padding: 0) {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    footerButton(openAtLogin ? "checkmark.circle.fill" : "circle", "Open at login") {
-                        openAtLogin.toggle()
-                        do {
-                            if openAtLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                        } catch {
-                            NSLog("WattBar: login item: \(error)")
-                            openAtLogin = SMAppService.mainApp.status == .enabled
-                        }
-                    }
+                    settingsMenu
                     Spacer(minLength: 0)
                     footerButton("slider.horizontal.3", "Devices") { openDevices() }
                     Spacer(minLength: 0)
@@ -556,31 +685,39 @@ struct PopoverView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
 
-                if !monitor.devices.isEmpty {
-                    Divider().padding(.horizontal, 14)
-                    HStack(spacing: 0) { ForEach(footerStats, id: \.label) { stat($0.value, $0.label) } }
-                        .padding(.vertical, 12)
-                    if monitor.has(.grid), monitor.today?.flows[.grid]?.partial == true {
-                        Text("* Logging started during today, so today's grid totals are incomplete.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .padding([.horizontal, .bottom], 12)
-                    }
-                }
             }
         }
     }
 
-    private var footerStats: [(value: String, label: String)] {
-        let t = monitor.today
-        let star = t?.flows[.grid]?.partial == true ? "*" : ""
-        func kWh(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) + star } ?? "—" }
-        if monitor.has(.grid) {
-            return [(kWh(t?.imported), "kWh imported"), (kWh(t?.exported), "kWh exported"), (kWh(t?.used), "kWh used")]
+    private var settingsMenu: some View {
+        Menu {
+            Toggle("Open at Login", isOn: Binding(get: { openAtLogin }, set: setOpenAtLogin))
+            Picker("Menu Bar Values", selection: $menuBarLayout) {
+                ForEach(MenuBarLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Text("WattBar \(wattBarVersion)")
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "gearshape")
+                Text("Settings")
+            }
+            .font(.system(size: 13, weight: .medium))
         }
-        return [(monitor.todaySolar.map { String(format: "%.2f", $0) } ?? "—", "kWh today"),
-                (monitor.peakSolarToday.map { "\(Int($0))" } ?? "—", "W peak"),
-                (monitor.lifetimeSolar.map { String(format: "%.1f", $0) } ?? "—", "kWh lifetime")]
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .foregroundStyle(.secondary)
+    }
+
+    private func setOpenAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            NSLog("WattBar: login item: \(error)")
+        }
+        openAtLogin = SMAppService.mainApp.status == .enabled
     }
 
     private func footerButton(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
@@ -599,7 +736,7 @@ struct PopoverView: View {
     private func stat(_ value: String, _ label: String) -> some View {
         VStack(spacing: 2) {
             Text(value)
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
                 .monospacedDigit()
             Text(label).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
         }
@@ -615,6 +752,13 @@ struct PopoverView: View {
         let from = min(start.addingTimeInterval(6 * 3600), times.min() ?? .distantFuture)
         let to = max(start.addingTimeInterval(21 * 3600), times.max() ?? .distantPast)
         return from...to
+    }
+
+    /// The tallest day in the week chart, to leave room for its label.
+    private var weekMax: Double {
+        let usage = monitor.days.contains { $0.used != nil }
+        let totals = monitor.days.map { d in usage ? (d.fromOwn ?? d.solar ?? 0) + (d.imported ?? 0) : d.solar ?? 0 }
+        return max(totals.max() ?? 0, 0.1)
     }
 
     private var weekDomain: ClosedRange<Date> {
@@ -659,6 +803,31 @@ private struct Badge: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.08)))
+    }
+}
+
+private struct SplitBar: View {
+    let parts: [(Double, Color)]
+
+    var body: some View {
+        VStack {
+            Spacer(minLength: 0)
+            GeometryReader { geo in
+                let total = parts.map(\.0).reduce(0, +)
+                HStack(spacing: 2) {
+                    if total <= 0 {
+                        Capsule().fill(Color.primary.opacity(0.1))
+                    } else {
+                        ForEach(parts.indices, id: \.self) { i in
+                            Capsule().fill(parts[i].1.gradient)
+                                .frame(width: max(6, (geo.size.width - CGFloat(parts.count - 1) * 2) * parts[i].0 / total))
+                        }
+                    }
+                }
+            }
+            .frame(height: 8)
+            Spacer(minLength: 0)
+        }
     }
 }
 

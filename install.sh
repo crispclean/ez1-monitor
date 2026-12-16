@@ -12,12 +12,17 @@ mkdir -p ~/.local/bin
 cp .build/release/wattbar ~/.local/bin/wattbar
 codesign --force --sign - ~/.local/bin/wattbar 2>/dev/null
 
+# The version, from Sources/WattCore/Version.swift; the build number counts commits.
+VERSION=$(sed -n 's/.*wattBarVersion = "\(.*\)"/\1/p' Sources/WattCore/Version.swift)
+BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
+
 # The app bundle.
 APP=.build/WattBar.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/WattBarApp "$APP/Contents/MacOS/WattBar"
-cat > "$APP/Contents/Info.plist" <<'EOF'
+cp Resources/AppIcon.icns "$APP/Contents/Resources/"   # made by scripts/make-icon.swift
+cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -26,9 +31,10 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleName</key><string>WattBar</string>
   <key>CFBundleDisplayName</key><string>WattBar</string>
   <key>CFBundleExecutable</key><string>WattBar</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.0</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
 </dict>
@@ -56,4 +62,4 @@ else
 fi
 
 open ~/Applications/WattBar.app
-echo "Installed ~/.local/bin/wattbar and ~/Applications/WattBar.app"
+echo "Installed WattBar $VERSION: ~/.local/bin/wattbar and ~/Applications/WattBar.app"

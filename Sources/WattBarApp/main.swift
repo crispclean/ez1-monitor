@@ -31,7 +31,7 @@ struct WattBarApp: App {
     if devices { await editor.scan() }
     let content: AnyView = devices
         ? AnyView(DevicesView(monitor: monitor, editor: editor) {}.padding(16).frame(width: 340))
-        : AnyView(PopoverView(monitor: monitor))
+        : AnyView(PopoverView(monitor: monitor, showWeek: args.contains("--week")))
     let view = content
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.colorScheme, dark ? .dark : .light)
@@ -44,7 +44,7 @@ struct WattBarApp: App {
     }
     try? png.write(to: URL(fileURLWithPath: path))
 
-    let label = MenuLabel.image(for: monitor)
+    let label = MenuLabel.image(for: monitor, layout: args.contains("--vertical") ? .vertical : .horizontal)
     if let tiff = label.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
        let labelPNG = rep.representation(using: .png, properties: [:]) {
         try? labelPNG.write(to: URL(fileURLWithPath: path.replacingOccurrences(of: ".png", with: "-label.png")))

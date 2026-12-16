@@ -29,6 +29,8 @@ let usage = """
       wattbar service install            record every minute in the background (launchd)
       wattbar service uninstall | status
       wattbar log [-i SECONDS]           what the service runs, in the foreground
+
+      wattbar version                    the installed version
     """
 
 @main
@@ -52,6 +54,7 @@ struct CLI {
             case "log": try await log(interval: try option("-i", &args) ?? 60)
             case "service": try service(args.first ?? "status", interval: try option("-i", &args) ?? 60)
             case "help", "-h", "--help": print(usage)
+            case "version", "--version": print("wattbar \(wattBarVersion)")
             default: throw DeviceError("unknown command '\(command)'. Run `wattbar help`.")
             }
         } catch {

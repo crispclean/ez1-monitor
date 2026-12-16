@@ -23,6 +23,8 @@ cd wattbar
 ./install.sh        # again after pulling changes
 ```
 
+Releases are tagged `vX.Y.Z`; see the [changelog](CHANGELOG.md). `wattbar version` shows what's installed.
+
 This installs `~/Applications/WattBar.app` and `~/.local/bin/wattbar` (add `~/.local/bin` to your `PATH`), and opens the app.
 
 Click the menu bar item, choose **Add devices…**, and add what the network scan finds, or enter an IP address. Then click **Start recording** and tick **Open at login**. **Devices** in the panel's footer reopens the window to add, rename or remove devices.
