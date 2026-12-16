@@ -15,15 +15,64 @@ With a grid meter you also see house consumption, how much your own panels cover
 
 ## Install
 
-Requires macOS 14 or later. With [Homebrew](https://brew.sh):
+Needs a Mac with macOS 14 (Sonoma) or later, on the same network as your devices.
+
+### 1. Prepare your devices
+
+Switch on each device's local API, as listed in the table above: *Local Mode* for the APsystems EZ1, *Local API* for the HomeWizard P1 Meter. Then give each device a fixed IP address in your router (a DHCP reservation), so WattBar keeps finding it.
+
+### 2. Install WattBar
+
+With [Homebrew](https://brew.sh) (install that first if you don't have it):
 
 ```sh
 brew install --cask crispclean/wattbar/wattbar
 ```
 
-This puts WattBar in Applications and the `wattbar` command on your `PATH`. WattBar isn't notarized by Apple, so the first time you open it macOS says it can't verify the app: click **Done**, then **System Settings → Privacy & Security → Open Anyway**. `brew upgrade` keeps it current.
+This puts **WattBar** in your Applications folder and the `wattbar` command on your `PATH`, for Apple silicon and Intel Macs.
 
-Or build it yourself (needs Xcode), which installs `~/Applications/WattBar.app` and `~/.local/bin/wattbar`:
+### 3. Open it the first time
+
+WattBar isn't notarized by Apple, so macOS asks you to approve it once:
+
+1. Open **WattBar** from Applications. macOS says it *can't verify that WattBar is free of malware*: click **Done** (not *Move to Trash*).
+2. Open **System Settings → Privacy & Security**, scroll down to *Security*, and click **Open Anyway** next to WattBar. Confirm with your password or Touch ID.
+3. Open WattBar again and click **Open** if asked. Its icon appears in the menu bar.
+
+That one approval also covers the `wattbar` command.
+
+### 4. Add your devices
+
+Click WattBar in the menu bar and choose **Add devices…**. WattBar scans your network and lists the supported devices it finds; click **Add** next to each. A device it doesn't find can be added by its IP address under *Add by IP address*. WattBar checks the connection before saving, and tells you what to look at if a device doesn't answer.
+
+Or in the terminal:
+
+```sh
+wattbar devices scan                              # find supported devices
+wattbar devices add apsystems-ez1 192.168.1.194   # add one: kind and IP address
+wattbar devices add homewizard-p1 192.168.1.6
+```
+
+### 5. Start recording, and open at login
+
+- In the **Devices** window, click **Start recording**: a background logger then stores every device's reading once a minute, which gives you the charts and daily totals. (In the terminal: `wattbar service install`.)
+- Under **Settings** in the panel, tick **Open at login**.
+
+The logger runs while you're logged in and the Mac is awake on your home network; see [History](#history).
+
+### Update and uninstall
+
+```sh
+brew upgrade --cask wattbar             # update; quit and reopen WattBar afterwards
+brew uninstall --cask wattbar           # remove the app and command, and stop the logger
+brew uninstall --cask --zap wattbar     # also remove your devices, settings and history
+```
+
+After an update macOS may ask for approval again (step 3). Releases are tagged `vX.Y.Z`; see the [changelog](CHANGELOG.md). `wattbar version` shows what's installed.
+
+### Build it yourself
+
+With Xcode or the Swift toolchain:
 
 ```sh
 git clone https://github.com/crispclean/wattbar.git
@@ -31,17 +80,14 @@ cd wattbar
 ./install.sh        # again after pulling changes
 ```
 
-Releases are tagged `vX.Y.Z`; see the [changelog](CHANGELOG.md). `wattbar version` shows what's installed.
+This builds and installs `~/Applications/WattBar.app` and `~/.local/bin/wattbar` (add `~/.local/bin` to your `PATH`), and opens the app. A build of your own needs no approval. Moving to the Homebrew version later? Delete `~/.local/bin/wattbar` first, or it hides Homebrew's command.
 
-Click the menu bar item, choose **Add devices…**, and add what the network scan finds, or enter an IP address. Then click **Start recording** and tick **Open at login**. **Devices** in the panel's footer reopens the window to add, rename or remove devices.
+### Troubleshooting
 
-Or in the terminal:
-
-```sh
-wattbar devices scan
-wattbar devices add apsystems-ez1 192.168.1.194
-wattbar service install
-```
+- **A device isn't found or shows offline:** check that its local API is on, and that it's on the same network as your Mac (a guest network keeps them apart). The scan covers your Mac's own subnet; add a device elsewhere by its IP address. An inverter switches off at night, so it's offline after sunset.
+- **"WattBar can't be opened" or the `wattbar` command is killed:** approve the app as in step 3.
+- **Gaps in the history:** the Mac was asleep or away from home. Totals still come out right, because they're taken from the devices' own counters.
+- **Log:** `~/.local/share/wattbar/logger.log`; `wattbar service status` shows whether the logger runs.
 
 ## The `wattbar` command
 
@@ -114,7 +160,7 @@ The EZ1 (port 8050) and the P1 Meter ([API docs](https://api-documentation.homew
 
 ## Upgrading from ez1-monitor
 
-`./install.sh` replaces the old Python `ez1` command and EZ1Bar app, and imports their config and history (the old database is left in place). If EZ1Bar opened at login, remove it under *System Settings → General → Login Items*.
+WattBar imports the old `~/.config/ez1/config.json` and `~/.local/share/ez1/history.db` by itself (the old database is left in place). `./install.sh` also replaces the old Python `ez1` command and EZ1Bar app; with Homebrew, delete those yourself. If EZ1Bar opened at login, remove it under *System Settings → General → Login Items*.
 
 ## Disclaimer
 
