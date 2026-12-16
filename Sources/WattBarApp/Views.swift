@@ -295,7 +295,6 @@ struct PopoverView: View {
     private var metrics: [Metric] {
         func w(_ v: Double?) -> String { v.map { "\(Int(abs($0).rounded()))" } ?? "—" }
         var cards: [Metric] = []
-        let today = monitor.today
 
         if monitor.has(.solar) {
             cards.append(Metric(title: "Solar", icon: "sun.max", color: solarColor,
