@@ -145,6 +145,12 @@ func batteryIcon(_ soc: Double) -> String {
 
 // MARK: - Popover
 
+extension EnvironmentValues {
+    /// Set when rendering images (`--snapshot`): ImageRenderer can't draw AppKit-backed
+    /// controls such as menus and segmented pickers, so they're drawn as lookalikes.
+    @Entry var isSnapshot = false
+}
+
 struct PopoverView: View {
     let monitor: Monitor
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
@@ -155,6 +161,7 @@ struct PopoverView: View {
         _showWeek = State(initialValue: showWeek)
     }
     @AppStorage(MenuBarLayout.key) private var menuBarLayout = MenuBarLayout.horizontal
+    @Environment(\.isSnapshot) private var isSnapshot
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -453,13 +460,17 @@ struct PopoverView: View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Picker("Period", selection: $showWeek) {
-                        Text("Today").tag(false)
-                        Text("Last 7 days").tag(true)
+                    if isSnapshot {
+                        SegmentedLookalike(titles: ["Today", "Last 7 days"], selected: showWeek ? 1 : 0)
+                    } else {
+                        Picker("Period", selection: $showWeek) {
+                            Text("Today").tag(false)
+                            Text("Last 7 days").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
                     Spacer()
                     Badge(text: showWeek ? (monitor.days.contains { $0.used != nil } ? "kWh used" : "kWh") : "W")
                 }
@@ -634,7 +645,16 @@ struct PopoverView: View {
     }
 
     /// The device's details, like a process's in a system monitor.
+    @ViewBuilder
     private func deviceMenu(_ entry: Live.Entry) -> some View {
+        if isSnapshot {
+            Image(systemName: "ellipsis").frame(width: 22).foregroundStyle(.secondary)
+        } else {
+            deviceMenuControl(entry)
+        }
+    }
+
+    private func deviceMenuControl(_ entry: Live.Entry) -> some View {
         Menu {
             if let reading = entry.reading {
                 if let summary = reading.summary { Text(summary) }
@@ -707,7 +727,24 @@ struct PopoverView: View {
         }
     }
 
+    @ViewBuilder
     private var settingsMenu: some View {
+        if isSnapshot {
+            settingsLabel.foregroundStyle(.secondary)
+        } else {
+            settingsMenuControl
+        }
+    }
+
+    private var settingsLabel: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "gearshape")
+            Text("Settings")
+        }
+        .font(.system(size: 13, weight: .medium))
+    }
+
+    private var settingsMenuControl: some View {
         Menu {
             Toggle("Open at Login", isOn: Binding(get: { openAtLogin }, set: setOpenAtLogin))
             Picker("Menu Bar Values", selection: $menuBarLayout) {
@@ -717,11 +754,7 @@ struct PopoverView: View {
             Divider()
             Text("WattBar \(wattBarVersion)")
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "gearshape")
-                Text("Settings")
-            }
-            .font(.system(size: 13, weight: .medium))
+            settingsLabel
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -846,6 +879,28 @@ private struct SplitBar: View {
             .frame(height: 8)
             Spacer(minLength: 0)
         }
+    }
+}
+
+/// A segmented control drawn in SwiftUI, for snapshots only.
+private struct SegmentedLookalike: View {
+    let titles: [String]
+    let selected: Int
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(titles.indices, id: \.self) { i in
+                Text(titles[i])
+                    .font(.system(size: 12, weight: i == selected ? .semibold : .regular))
+                    .foregroundStyle(i == selected ? .primary : .secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(i == selected ? Color.primary.opacity(0.2) : .clear))
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.08)))
     }
 }
 

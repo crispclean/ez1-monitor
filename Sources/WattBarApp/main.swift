@@ -35,8 +35,11 @@ struct WattBarApp: App {
     let view = content
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.colorScheme, dark ? .dark : .light)
+        .environment(\.isSnapshot, true)
+        .clipShape(RoundedRectangle(cornerRadius: devices ? 0 : 16, style: .continuous))  // like the menu bar panel
     let renderer = ImageRenderer(content: view)
     renderer.scale = 2
+    renderer.isOpaque = false
     guard let image = renderer.cgImage,
           let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
         fputs("snapshot failed\n", stderr)
