@@ -25,6 +25,7 @@ Solar, grid and battery power in your Mac's menu bar, read straight from the dev
 | APsystems EZ1 | solar | *Local Mode* in the AP EasyPower app |
 | HomeWizard P1 Meter | grid | *Local API* in the HomeWizard Energy app |
 | Huawei SUN2000, with its power meter and LUNA2000 battery | solar, grid, battery | *Modbus-TCP* for the SDongle (FusionSolar app, installer login) |
+| Huawei FusionSolar plant, through its Kiosk link (cloud, about 5 minutes behind) | solar | In FusionSolar: your plant → *Kiosk* → copy the link. No installer rights needed |
 | Fronius inverter, with its Smart Meter and battery | solar, grid, battery | *Solar API* in the inverter's web interface |
 | SMA inverter | solar | *Modbus TCP server* in the inverter's web interface |
 | Shelly Pro 3EM, 3EM-63, Pro EM, EM Gen3, EM, 3EM | grid | Nothing |

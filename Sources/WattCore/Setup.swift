@@ -182,9 +182,10 @@ extension Discovery {
     }
 
     /// One kind per way of switching it on: Huawei's meter and battery go through the inverter.
+    /// Kinds without a port (cloud ones, like the Huawei Kiosk) say nothing about a device on the network.
     static func distinctSetups(_ kinds: [any Driver.Type]) -> [any Driver.Type] {
         var seen = Set<String>()
-        return kinds.filter { seen.insert($0.setup).inserted }
+        return kinds.filter { !$0.ports.isEmpty && seen.insert($0.setup).inserted }
     }
 
     /// "an APsystems EZ1", "a Huawei SUN2000".
