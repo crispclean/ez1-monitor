@@ -1,26 +1,6 @@
 import AppKit
 import SwiftUI
 
-struct WattBarApp: App {
-    @State private var monitor = Monitor()
-
-    var body: some Scene {
-        MenuBarExtra {
-            PopoverView(monitor: monitor)
-        } label: {
-            MenuLabel(monitor: monitor)
-                .task { monitor.start() }
-        }
-        .menuBarExtraStyle(.window)
-
-        Window("WattBar Devices", id: DevicesWindow.id) {
-            DevicesWindow(monitor: monitor)
-        }
-        .windowResizability(.contentSize)
-        .defaultPosition(.center)
-    }
-}
-
 /// `WattBarApp --snapshot out.png [--dark] [--devices]` renders the popover, or the
 /// Devices screen after a scan, and the menu bar label (out-label.png) to images and
 /// exits. Used for the README screenshot.
@@ -63,5 +43,9 @@ if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
     Task { @MainActor in await snapshot(to: path, dark: dark, devices: devices) }
     app.run()
 } else {
-    WattBarApp.main()
+    let app = NSApplication.shared
+    let controller = AppController()
+    app.delegate = controller
+    app.setActivationPolicy(.accessory)   // menu bar only, also when run outside the bundle
+    app.run()
 }

@@ -35,6 +35,9 @@ public enum LoggerService {
         return FileManager.default.isExecutableFile(atPath: String(bin)) ? String(bin) : resolved
     }
 
+    /// Written when you stop recording, so the logger isn't brought back unasked.
+    static var stoppedMarker: URL { Paths.dataDirectory.appendingPathComponent("recording-stopped") }
+
     public static var isInstalled: Bool { FileManager.default.fileExists(atPath: plist.path) }
     public static var isRunning: Bool { launchctl("print", "\(domain)/\(label)") == 0 }
 
@@ -62,6 +65,7 @@ public enum LoggerService {
             """
         try fm.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
         try xml.write(to: plist, atomically: true, encoding: .utf8)
+        try? fm.removeItem(at: stoppedMarker)
         launchctl("bootout", "\(domain)/\(label)")
         guard launchctl("bootstrap", domain, plist.path) == 0 else {
             throw DeviceError("launchctl could not start the logger")
@@ -76,6 +80,19 @@ public enum LoggerService {
     public static func uninstall() {
         launchctl("bootout", "\(domain)/\(label)")
         try? FileManager.default.removeItem(at: plist)
+        FileManager.default.createFile(atPath: stoppedMarker.path, contents: nil)
+    }
+
+    /// Brings the logger back when something other than WattBar removed it: Homebrew
+    /// unloads it on every `brew upgrade`. Only if it recorded before (there is
+    /// history) and you didn't stop it yourself. Returns whether it was restored.
+    @discardableResult
+    public static func restoreIfRemoved() -> Bool {
+        let fm = FileManager.default
+        guard !isInstalled, fm.fileExists(atPath: Paths.database.path),
+              !fm.fileExists(atPath: stoppedMarker.path),
+              let command = installedCommand else { return false }
+        return (try? install(program: stablePath(of: command))) != nil
     }
 
     /// After the device list changes, so the logger records the new set.

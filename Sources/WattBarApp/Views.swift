@@ -27,7 +27,7 @@ struct MenuLabel: View {
         // A menu bar item flattens text with inline icons to plain text, dropping the
         // icons, so the whole label is drawn into one template image instead.
         Image(nsImage: Self.image(for: monitor, layout: layout))
-            .accessibilityLabel(accessibilityText)
+            .accessibilityLabel(Self.accessibilityText(for: monitor))
     }
 
     /// One value in the menu bar: an icon and its text, or an icon alone.
@@ -114,7 +114,7 @@ struct MenuLabel: View {
         .frame(height: 22)
     }
 
-    private var accessibilityText: String {
+    static func accessibilityText(for monitor: Monitor) -> String {
         var parts: [String] = []
         if monitor.has(.solar) {
             parts.append(monitor.power(.solar).map { "Solar \(Int($0)) watts" } ?? "Solar offline")
@@ -162,7 +162,7 @@ struct PopoverView: View {
     }
     @AppStorage(MenuBarLayout.key) private var menuBarLayout = MenuBarLayout.horizontal
     @Environment(\.isSnapshot) private var isSnapshot
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openDevices) private var openDevicesWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -199,9 +199,7 @@ struct PopoverView: View {
     /// Devices get their own window: resizing the menu bar panel for them would
     /// detach it from the menu bar.
     private func openDevices(scan: Bool = false) {
-        monitor.scanWhenDevicesOpen = scan
-        openWindow(id: DevicesWindow.id)
-        NSApp.activate()
+        openDevicesWindow(scan)
     }
 
     // MARK: Header

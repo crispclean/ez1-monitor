@@ -116,15 +116,13 @@ final class DeviceEditor {
 
 /// The Devices window, opened from the menu bar panel.
 struct DevicesWindow: View {
-    static let id = "devices"
-
     let monitor: Monitor
+    let close: () -> Void
     @State private var editor = DeviceEditor()
-    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         ScrollView {
-            DevicesView(monitor: monitor, editor: editor) { dismissWindow(id: Self.id) }
+            DevicesView(monitor: monitor, editor: editor) { close() }
                 .padding(20)
         }
         .frame(width: 400)
