@@ -15,6 +15,11 @@ let usage = """
       wattbar day [YYYY-MM-DD]           hour by hour (default today)
       wattbar export                     every reading as CSV
 
+    Prices (for euros next to kWh)
+      wattbar prices                     show your tariff
+      wattbar prices IMPORT EXPORT [CAPACITY]   €/kWh from and to the grid, € per kW a year
+      wattbar prices off                 back to kWh only
+
     Devices (~/.config/wattbar/config.json)
       wattbar devices                    list configured devices and whether they answer
       wattbar devices scan               find supported devices on your network
@@ -51,6 +56,7 @@ struct CLI {
             case "history": try history(days: Int(try option("-d", &args) ?? 14))
             case "day": try day(args.first)
             case "export": try export()
+            case "prices": try prices(args)
             case "devices": try await devicesCommand(&args)
             case "control": try await control(args)
             case "log": try await log(interval: try option("-i", &args) ?? 60)
@@ -156,6 +162,9 @@ func status() async throws {
         if let s = day.selfSufficiency { parts.append("\(Format.percent(s)) self-sufficient") }
         print(pad("Today", 9) + "  " + parts.joined(separator: " · ")
               + (day.partial ? "  (incomplete: logging started today)" : ""))
+        if let m = Config.load().prices?.money(day) {
+            print(pad("", 9) + "  \(Format.euros(m.cost)) energy cost · solar saved \(Format.euros(m.solarValue))")
+        }
     }
 
     for entry in live.entries {
@@ -242,20 +251,30 @@ func history(days count: Int) throws {
         }
         print(pad("total", 12) + num(days.compactMap(\.solar).reduce(0, +), 8) + " kWh")
     } else {
+        let prices = Config.load().prices
+        func euros(_ m: Money?) -> String {
+            prices == nil ? "" : pad(m.map { Format.euros($0.cost) } ?? "—", 9, left: true)
+                + pad(m.map { Format.euros($0.solarValue) } ?? "—", 9, left: true)
+        }
         print(pad("date", 12) + ["solar", "import", "export"].map { pad($0, 8, left: true) }.joined()
               + (hasBattery ? ["charge", "dischg"].map { pad($0, 8, left: true) }.joined() : "")
-              + pad("used", 8, left: true) + pad("own", 7, left: true))
+              + pad("used", 8, left: true) + pad("own", 7, left: true)
+              + (prices == nil ? "" : pad("cost", 9, left: true) + pad("saved", 9, left: true)))
         for d in days {
             let own = d.selfSufficiency.map { pad(Format.percent($0), 7, left: true) } ?? pad("—", 7, left: true)
             print(pad(label(d), 12) + num(d.solar, 8) + num(d.imported, 8) + num(d.exported, 8)
                   + (hasBattery ? num(d.flows[.battery]?.input, 8) + num(d.flows[.battery]?.output, 8) : "")
-                  + num(d.used, 8) + own + (d.partial ? "  *" : ""))
+                  + num(d.used, 8) + own + euros(prices?.money(d)) + (d.partial ? "  *" : ""))
         }
         func total(_ f: (Summary) -> Double?) -> String { num(days.compactMap(f).reduce(0, +), 8) }
+        let money = days.compactMap { prices?.money($0) }
         print(pad("total", 12) + total(\.solar) + total(\.imported) + total(\.exported)
               + (hasBattery ? total { $0.flows[.battery]?.input } + total { $0.flows[.battery]?.output } : "")
-              + total(\.used))
+              + total(\.used) + (prices == nil ? "" : pad("", 7) + euros(money.isEmpty ? nil : money.dropFirst().reduce(money[0], +))))
         print("\nkWh. used = solar + import − export (± battery); own = share of use not from the grid.")
+        if prices != nil {
+            print("cost = import × price − export × price; saved = own power not bought, plus the export.")
+        }
         if days.contains(where: \.partial) {
             print("* logging started during this day, so its grid totals are incomplete.")
         }
@@ -309,6 +328,42 @@ func day(_ argument: String?) throws {
                      total.selfSufficiency.map { "\(Format.percent($0)) own" }].compactMap { $0 }
         if parts.isEmpty { parts = ["—"] }
         print("\ntotal  " + parts.joined(separator: " · "))
+    }
+}
+
+/// `wattbar prices [IMPORT EXPORT [CAPACITY] | off]`
+func prices(_ args: [String]) throws {
+    var config = Config.load()
+    func number(_ s: String) throws -> Double {
+        guard let v = Double(s.replacingOccurrences(of: ",", with: ".")), v >= 0 else {
+            throw DeviceError("'\(s)' is not a price; use e.g. 0.30")
+        }
+        return v
+    }
+    switch args.count {
+    case 0:
+        guard let p = config.prices else {
+            print("No prices set: WattBar shows kWh only. Set them with")
+            print("  wattbar prices 0.30 0.04        # €/kWh from the grid, €/kWh paid for export")
+            print("  wattbar prices 0.30 0.04 53     # and the capacity tariff, € per kW a year")
+            return
+        }
+        print("From the grid   \(Format.euros(p.importPrice)) per kWh")
+        print("Export          \(Format.euros(p.exportPrice)) per kWh")
+        if let c = p.capacityPrice { print("Capacity        \(Format.euros(c)) per kW a year") }
+    case 1 where args[0] == "off":
+        config.prices = nil
+        try config.save()
+        print("Prices removed: kWh only.")
+    case 2, 3:
+        let p = Prices(importPrice: try number(args[0]), exportPrice: try number(args[1]),
+                       capacityPrice: args.count == 3 ? try number(args[2]) : nil)
+        guard p.importPrice < 5, p.exportPrice < 5 else { throw DeviceError("prices are in euros per kWh: 0.30, not 30") }
+        config.prices = p
+        try config.save()
+        print("Saved. `wattbar` and `wattbar history` now show euros.")
+    default:
+        throw DeviceError("usage: wattbar prices IMPORT EXPORT [CAPACITY], or wattbar prices off")
     }
 }
 

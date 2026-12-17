@@ -155,12 +155,14 @@ struct PopoverView: View {
     let monitor: Monitor
     /// Nil in snapshots.
     let updater: Updater?
+    let alerts: Alerts?
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var showWeek: Bool
 
-    init(monitor: Monitor, updater: Updater? = nil, showWeek: Bool = false) {
+    init(monitor: Monitor, updater: Updater? = nil, alerts: Alerts? = nil, showWeek: Bool = false) {
         self.monitor = monitor
         self.updater = updater
+        self.alerts = alerts
         _showWeek = State(initialValue: showWeek)
     }
     @AppStorage(MenuBarLayout.key) private var menuBarLayout = MenuBarLayout.horizontal
@@ -339,21 +341,27 @@ struct PopoverView: View {
     /// The capacity tariff bills the month's highest quarter-hour average, at least 2.5 kW
     /// (Flanders). The bar shows how close this quarter-hour comes to that.
     private func demandCard(_ d: Demand) -> Metric {
-        let limit = max(d.monthPeak ?? 0, 2500)
+        let limit = max(d.monthPeak ?? 0, Peak.minimum)
         let fraction = d.average / limit
-        let color: Color = d.average > limit ? .red : fraction > 0.8 ? solarColor : houseColor
+        let forecast = monitor.power(.grid).flatMap { Peak.forecast(average: d.average, importing: $0, monthPeak: d.monthPeak) }
+        let heading = forecast?.exceeds == true
+        let color: Color = d.average > limit || heading ? .red : fraction > 0.8 ? solarColor : houseColor
         var footer = d.monthPeak.map { String(format: "Month peak %.2f kW", $0 / 1000) } ?? "No peak yet this month"
-        if d.average > limit {
+        if let f = forecast, f.avoidable {
+            footer = String(format: "Heading for %.1f kW: keep below %.1f kW", f.projected / 1000, f.allowed / 1000)
+        } else if d.average > limit || heading {
             footer = "New month peak"
         } else if fraction > 0.8 {
             footer = "Close to the month peak"
+        } else if let cost = monitor.prices?.capacityCost(monthPeak: d.monthPeak) {
+            footer = String(format: "%.2f kW peak", limit / 1000) + " · \(Format.euros(cost))/mo"
         } else if let t = d.monthPeakTime {
             footer += " · " + t.formatted(.dateTime.day().month(.abbreviated))
         }
         return Metric(title: "Quarter-hour", icon: "gauge.with.needle", color: color,
                       value: "\(Int(d.average.rounded()))", unit: "W avg",
                       visual: .bar(fraction, color),
-                      footer: fraction > 0.8 ? Text(footer).foregroundStyle(color) : Text(footer))
+                      footer: fraction > 0.8 || heading ? Text(footer).foregroundStyle(color) : Text(footer))
     }
 
     /// Where the house's power comes from right now: own solar, the grid, the battery.
@@ -478,6 +486,7 @@ struct PopoverView: View {
                 if showWeek { weekChart } else { todayChart }
                 Divider()
                 HStack(spacing: 0) { ForEach(periodStats, id: \.label) { stat($0.value, $0.label) } }
+                if let money = periodMoney { moneyLine(money) }
                 if !showWeek, monitor.has(.grid), monitor.today?.flows[.grid]?.partial == true {
                     Text("* Logging started during today, so today's grid totals are incomplete.")
                         .font(.caption2)
@@ -485,6 +494,28 @@ struct PopoverView: View {
                 }
             }
         }
+    }
+
+    /// Euros for what the chart shows, once prices are entered.
+    private var periodMoney: Money? {
+        guard let prices = monitor.prices else { return nil }
+        let summaries = showWeek ? monitor.days : [monitor.today].compactMap { $0 }
+        let money = summaries.compactMap(prices.money)
+        return money.isEmpty ? nil : money.dropFirst().reduce(money[0], +)
+    }
+
+    private func moneyLine(_ m: Money) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "eurosign.circle")
+            Text(m.cost >= 0 ? "\(Format.euros(m.cost)) energy cost" : "\(Format.euros(-m.cost)) earned on balance")
+            Text("·")
+            Text("solar saved \(Format.euros(m.solarValue))").foregroundStyle(solarColor)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
+        .help("Energy cost: grid import minus what the export earned. Solar saved: own power you didn't buy, "
+              + "plus the export. Prices are set in the Devices window.")
     }
 
     /// Totals for what the chart shows: today since midnight, or the last 7 days.
@@ -780,6 +811,23 @@ struct PopoverView: View {
                 ForEach(MenuBarLayout.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.inline)
+            if let alerts {
+                Divider()
+                Section("Notifications") {
+                    if monitor.live?.demand != nil {
+                        Toggle("Before a New Quarter-Hour Peak", isOn: Binding(get: { alerts.peakWarning },
+                                                                             set: { alerts.peakWarning = $0 }))
+                    }
+                    if monitor.has(.grid) && monitor.has(.solar) {
+                        Picker("Solar Surplus", selection: Binding(get: { alerts.surplusThreshold },
+                                                                   set: { alerts.surplusThreshold = $0 })) {
+                            ForEach(Alerts.surplusChoices, id: \.self) { w in
+                                Text(w == 0 ? "Off" : "Above \(w) W for 10 Minutes").tag(w)
+                            }
+                        }
+                    }
+                }
+            }
             Divider()
             if let updater {
                 Button(updater.checking ? "Checking for Updates…" : "Check for Updates…") {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.10.0 (2026-12-17)
+
+- Quarter-hour peak warning: a notification when this quarter-hour is heading for a new month peak (or above 2.5 kW, the capacity tariff's minimum), with how much you may still use until it ends. The Quarter-hour card shows the same forecast.
+- Surplus notification: when solar power has gone to the grid for 10 minutes, above 500 W on average (Settings → Notifications: off, 200, 500, 1000 or 2000 W), at most once an hour.
+- Euros: enter your prices in the Devices window (or `wattbar prices 0.30 0.04 53`) to see what your energy cost and what solar saved, today and over 7 days, and the capacity tariff for this month's peak. `wattbar` and `wattbar history` show them too.
+- *Update* runs `brew update` before `brew upgrade`: Homebrew refreshes its list at most once a day, so on release day it didn't know the new version yet.
+
 ## 2.9.0 (2026-12-17)
 
 - WattBar tells you when there's a new version: a notification (once per version) and an *Update* bar in the panel. *Update* runs `brew upgrade` in Terminal and opens WattBar again; without Homebrew it opens the download page.

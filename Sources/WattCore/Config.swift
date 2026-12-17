@@ -40,11 +40,17 @@ public struct DeviceConfig: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// ~/.config/wattbar/config.json:  { "devices": [ { "name", "kind", "host", "role"? } ] }
+/// ~/.config/wattbar/config.json:
+/// { "devices": [ { "name", "kind", "host", "role"? } ], "prices"?: { "import", "export", "capacity"? } }
 public struct Config: Codable, Sendable {
     public var devices: [DeviceConfig] = []
+    /// For euros next to kWh; none until you enter your tariff.
+    public var prices: Prices?
 
-    public init(devices: [DeviceConfig] = []) { self.devices = devices }
+    public init(devices: [DeviceConfig] = [], prices: Prices? = nil) {
+        self.devices = devices
+        self.prices = prices
+    }
 
     public static func load() -> Config {
         if let data = try? Data(contentsOf: Paths.config),

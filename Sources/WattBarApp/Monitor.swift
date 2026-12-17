@@ -7,6 +7,10 @@ import WattCore
 final class Monitor {
     private(set) var devices: [Device] = []
     private(set) var configError: String?
+    /// Your tariff, for euros; nil until entered.
+    private(set) var prices: Prices?
+    /// Each new set of live readings, for the notifications.
+    @ObservationIgnored var onLive: (Live) -> Void = { _ in }
     private(set) var live: Live?
     private(set) var lastUpdate: Date?
     private(set) var today: Summary?
@@ -82,7 +86,9 @@ final class Monitor {
 
     private func reloadConfig() {
         do {
-            devices = try Config.load().resolve()
+            let config = Config.load()
+            devices = try config.resolve()
+            prices = config.prices
             configError = nil
         } catch {
             devices = []
@@ -93,6 +99,7 @@ final class Monitor {
     private func refreshLive() async {
         let live = await Live.read(devices)
         self.live = live
+        onLive(live)
         if live.entries.contains(where: { $0.reading != nil }) { lastUpdate = live.time }
     }
 

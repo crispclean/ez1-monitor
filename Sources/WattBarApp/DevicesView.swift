@@ -22,6 +22,11 @@ final class DeviceEditor {
     var newKind = DeviceEditor.automatic
     var newHost = ""
     var newName = ""
+    // Prices, as typed: "0,30" and "0.30" both work.
+    var importPrice = ""
+    var exportPrice = ""
+    var capacityPrice = ""
+    private(set) var pricesMessage: (text: String, isError: Bool)?
 
     /// Called after every change, to refresh the menu bar.
     @ObservationIgnored var onChange: () async -> Void = {}
@@ -29,6 +34,48 @@ final class DeviceEditor {
     func reload() {
         config = Config.load()
         loggerInstalled = LoggerService.isInstalled
+        let p = config.prices
+        importPrice = p.map { Self.text($0.importPrice) } ?? ""
+        exportPrice = p.map { Self.text($0.exportPrice) } ?? ""
+        capacityPrice = p?.capacityPrice.map(Self.text) ?? ""
+    }
+
+    private static func text(_ v: Double) -> String {
+        let s = String(format: "%.4f", v)
+        return s.replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)   // "53", not "53."
+    }
+
+    private static func number(_ s: String) -> Double? {
+        let t = s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+            .replacingOccurrences(of: "€", with: "")
+        return t.isEmpty ? nil : Double(t)
+    }
+
+    /// Saves the prices; all empty removes them (no euros shown).
+    func savePrices() {
+        let fields = [importPrice, exportPrice, capacityPrice].map { $0.trimmingCharacters(in: .whitespaces) }
+        var updated = config
+        if fields.allSatisfy(\.isEmpty) {
+            updated.prices = nil
+        } else {
+            guard let imp = Self.number(importPrice), let exp = Self.number(exportPrice) ?? (fields[1].isEmpty ? 0 : nil),
+                  fields[2].isEmpty || Self.number(capacityPrice) != nil else {
+                pricesMessage = ("Enter prices as numbers, e.g. 0.30.", true)
+                return
+            }
+            guard imp < 5, exp < 5 else {
+                pricesMessage = ("Prices are per kWh, in euros: 0.30, not 30.", true)
+                return
+            }
+            updated.prices = Prices(importPrice: imp, exportPrice: exp, capacityPrice: Self.number(capacityPrice))
+        }
+        do {
+            try save(updated)
+            pricesMessage = (updated.prices == nil ? "Prices removed." : "Saved. Euros show under the chart.", false)
+        } catch {
+            pricesMessage = (error.localizedDescription, true)
+        }
     }
 
     func isAdded(_ f: Found) -> DeviceConfig? {
@@ -252,6 +299,8 @@ struct DevicesView: View {
             }
 
             Divider()
+            pricesSection
+            Divider()
             recording
         }
         .onAppear { editor.reload() }
@@ -402,6 +451,45 @@ struct DevicesView: View {
 
     private func addManually() {
         Task { await editor.add(kind: editor.newKind, host: editor.newHost, name: editor.newName) }
+    }
+
+    // MARK: Prices
+
+    private var pricesSection: some View {
+        @Bindable var editor = editor
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Prices, for euros").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                priceRow("Electricity from the grid", "0.30", "€/kWh", $editor.importPrice)
+                priceRow("Paid for export", "0.04", "€/kWh", $editor.exportPrice)
+                if editor.config.devices.contains(where: { Drivers.type(for: $0.kind)?.role == .grid }) {
+                    priceRow("Capacity tariff (optional)", "53", "€/kW a year", $editor.capacityPrice)
+                }
+            }
+            Text("From your bill: the all-in price per kWh (energy, network costs and taxes). Leave empty for kWh only.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                if let m = editor.pricesMessage {
+                    Text(m.text).font(.caption).foregroundStyle(m.isError ? .orange : .green)
+                }
+                Spacer()
+                Button("Save Prices") { editor.savePrices() }.controlSize(.small)
+            }
+        }
+    }
+
+    private func priceRow(_ label: String, _ example: String, _ unit: String, _ value: Binding<String>) -> some View {
+        GridRow {
+            Text(label).font(.callout)
+            TextField(example, text: value)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 70)
+                .multilineTextAlignment(.trailing)
+                .onSubmit { editor.savePrices() }
+            Text(unit).font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     // MARK: Logger

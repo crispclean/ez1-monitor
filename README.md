@@ -18,6 +18,9 @@ The Huawei kinds are new and not yet tested on a real installation. The scan, an
 
 With a grid meter you also see house consumption, how much your own panels cover, and, in Belgium, the quarter-hour average and monthly peak behind the capacity tariff.
 
+- **Euros:** enter your prices (Devices window, or `wattbar prices 0.30 0.04 53`) and WattBar shows what your energy cost and what your solar saved, per day and week, and what this month's peak costs in capacity tariff.
+- **Notifications** (Settings → Notifications): before a quarter-hour sets a new month peak, with how much you may still use until the quarter ends; and when solar power has gone to the grid for 10 minutes, a good moment for the dishwasher or the water heater.
+
 ## Install
 
 Needs a Mac with macOS 14 (Sonoma) or later, on the same network as your devices.
@@ -70,7 +73,7 @@ The logger runs while you're logged in and the Mac is awake on your home network
 ### Update and uninstall
 
 ```sh
-brew upgrade --cask wattbar             # update; quit and reopen WattBar afterwards
+brew update && brew upgrade --cask wattbar   # update; reopen WattBar afterwards
 brew uninstall --cask wattbar           # remove the app and command, and stop the logger
 brew uninstall --cask --zap wattbar     # also remove your devices, settings and history
 ```
@@ -92,6 +95,7 @@ This builds and installs `~/Applications/WattBar.app` and `~/.local/bin/wattbar`
 ### Troubleshooting
 
 - **A device isn't found or shows offline:** `wattbar devices check IP-ADDRESS` tells why (send its output when asking someone for help). Check that its local API is on, and that it's on the same network as your Mac (a guest network keeps them apart). The scan covers your Mac's own subnet; add a device elsewhere by its IP address. An inverter switches off at night, so it's offline after sunset.
+- **`brew upgrade` says the latest version is already installed:** Homebrew refreshes its list at most once a day; run `brew update` first.
 - **"WattBar can't be opened" or the `wattbar` command is killed:** approve the app as in step 3.
 - **Gaps in the history:** the Mac was asleep or away from home. Totals still come out right, because they're taken from the devices' own counters.
 - **Log:** `~/.local/share/wattbar/logger.log`; `wattbar service status` shows whether the logger runs.
@@ -113,6 +117,7 @@ Today      0.66 kWh solar · 2.10 kWh imported · 0.05 kWh exported · 23 % self
 | `wattbar history [-d 14]` | Per day: solar, import, export, use, self-sufficiency (kWh) |
 | `wattbar day [YYYY-MM-DD]` | Hour by hour |
 | `wattbar export` / `json` | All readings as CSV / live readings as JSON |
+| `wattbar prices [IMPORT EXPORT [CAPACITY] \| off]` | Your tariff (€/kWh, € per kW a year), for euros next to kWh |
 | `wattbar info [DEVICE]` | Firmware, Wi-Fi and other device facts |
 | `wattbar devices [scan\|kinds]` | List devices, find them on the network, list supported kinds |
 | `wattbar devices add HOST` | Add what answers at an address (a Huawei inverter with its meter and battery) |

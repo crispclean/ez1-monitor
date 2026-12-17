@@ -28,11 +28,8 @@ final class Updater: NSObject {
         }
     }
 
-    /// Notifications need an app bundle; `swift run` has none.
-    private var canNotify: Bool { Bundle.main.bundleURL.pathExtension == "app" }
-
     func start() {
-        if canNotify { UNUserNotificationCenter.current().delegate = self }
+        if Notifier.available { UNUserNotificationCenter.current().delegate = self }
         guard task == nil else { return }
         task = Task { [weak self] in
             try? await Task.sleep(for: .seconds(60))   // not in the way at login
@@ -56,7 +53,10 @@ final class Updater: NSObject {
             available = latest
             if manual || UserDefaults.standard.string(forKey: Self.notifiedKey) != latest.version {
                 UserDefaults.standard.set(latest.version, forKey: Self.notifiedKey)
-                if !manual { await notify(latest) }
+                if !manual {
+                    await Notifier.post(id: "update-\(latest.version)", title: "WattBar \(latest.version) is available",
+                                        body: Self.summary(of: latest.notes) ?? "Click to see what's new and update.")
+                }
             }
         } else {
             available = nil
@@ -66,16 +66,6 @@ final class Updater: NSObject {
                 upToDate = false
             }
         }
-    }
-
-    private func notify(_ release: Release) async {
-        guard canNotify else { return }
-        let center = UNUserNotificationCenter.current()
-        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
-        let content = UNMutableNotificationContent()
-        content.title = "WattBar \(release.version) is available"
-        content.body = Self.summary(of: release.notes) ?? "Click to see what's new and update."
-        try? await center.add(UNNotificationRequest(identifier: "update-\(release.version)", content: content, trigger: nil))
     }
 
     /// The first change in the release notes, without Markdown.
@@ -96,6 +86,9 @@ final class Updater: NSObject {
             #!/bin/zsh
             echo "Updating WattBar to \(release.version)…"
             echo
+            # Homebrew refreshes taps at most once a day: on release day it may not
+            # know the new version yet.
+            \(brew) update --quiet
             if \(brew) upgrade --cask crispclean/wattbar/wattbar; then
               echo
               echo "Done. If macOS says WattBar can't be opened: Done, then System Settings →"
@@ -122,5 +115,22 @@ extension Updater: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .sound]
+    }
+}
+
+/// macOS notifications. Permission is asked the first time there's something to say.
+enum Notifier {
+    /// Notifications need an app bundle; `swift run` has none.
+    static var available: Bool { Bundle.main.bundleURL.pathExtension == "app" }
+
+    static func post(id: String, title: String, body: String) async {
+        guard available else { return }
+        let center = UNUserNotificationCenter.current()
+        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 }
