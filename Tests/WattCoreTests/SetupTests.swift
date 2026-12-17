@@ -34,7 +34,8 @@ import Testing
 
     @Test func huaweiMeterAndBatteryShareTheInvertersSetup() {
         let kinds = Discovery.distinctSetups(Drivers.all).map { $0.kind }
-        #expect(kinds == ["apsystems-ez1", "homewizard-p1", "huawei-sun2000"])
+        #expect(kinds == ["apsystems-ez1", "homewizard-p1", "huawei-sun2000", "fronius", "sma-inverter", "shelly-em",
+                          "enphase-envoy"])
     }
 
     @Test func openModbusPortWithoutDataMeansRestricted() {
@@ -55,7 +56,7 @@ import Testing
     @Test func otherWebDeviceIsNamed() {
         let d = Discovery.explain(host: "192.168.1.1", kinds: Discovery.distinctSetups(Drivers.all),
                                   ports: [80: .open, 8050: .refused, 502: .refused, 6607: .refused], present: true)
-        #expect(d.summary.contains("isn't a HomeWizard P1 Meter"))
+        #expect(d.summary.contains("isn't a device WattBar knows (HomeWizard P1 Meter, Fronius inverter"))
         #expect(Discovery.article("APsystems EZ1") == "an APsystems EZ1")
     }
 

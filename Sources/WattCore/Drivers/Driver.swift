@@ -17,8 +17,14 @@ public protocol Driver: Sendable {
 
     /// How to recognise this device when scanning the network, if possible.
     static var probe: Probe? { get }
+    /// Whether it takes a token (`DeviceConfig.token`), and where to get one.
+    static var tokenHelp: String? { get }
 
     init(host: String)
+    init(host: String, token: String?)
+    /// Devices reached through this one, found when it is: a meter or battery wired
+    /// to an inverter.
+    static func companions(host: String) async -> [Found]
     func read() async throws -> Reading
     /// Static facts for `wattbar info`: firmware, serial, Wi-Fi …
     func info() async throws -> [Detail]
@@ -27,6 +33,9 @@ public protocol Driver: Sendable {
 public extension Driver {
     static var probe: Probe? { nil }
     static var ports: [Int] { probe.map { [$0.port] } ?? [] }
+    static var tokenHelp: String? { nil }
+    init(host: String, token: String?) { self.init(host: host) }
+    static func companions(host: String) async -> [Found] { [] }
     func info() async throws -> [Detail] { [] }
 }
 
@@ -55,7 +64,9 @@ public protocol PowerControl: Driver {
 
 public enum Drivers {
     public static var all: [any Driver.Type] {
-        [APsystemsEZ1.self, HomeWizardP1.self, HuaweiSUN2000.self, HuaweiMeter.self, HuaweiLuna2000.self]
+        [APsystemsEZ1.self, HomeWizardP1.self, HuaweiSUN2000.self, HuaweiMeter.self, HuaweiLuna2000.self,
+         FroniusInverter.self, FroniusMeter.self, FroniusBattery.self, SMAInverter.self, ShellyEM.self,
+         EnphaseGateway.self, EnphaseMeter.self]
     }
 
     public static func type(for kind: String) -> (any Driver.Type)? {
@@ -80,7 +91,7 @@ public struct Device: Sendable, Identifiable {
                               + Drivers.all.map { $0.kind }.joined(separator: ", "))
         }
         self.config = config
-        self.driver = type.init(host: config.host)
+        self.driver = type.init(host: config.host, token: config.token)
         self.role = config.role ?? type.role
     }
 
@@ -103,15 +114,24 @@ public enum HTTP {
     /// Requests go through Apple's /usr/bin/curl, not URLSession: macOS Local Network
     /// privacy silently blocks LAN access for background (launchd) processes and
     /// ad-hoc signed apps, but not for curl.
-    public static func get(_ url: String, timeout: Int = 4) async throws -> Data {
+    ///
+    /// `headers` go in through stdin, so a token doesn't show in the process list;
+    /// `insecure` accepts the self-signed certificate devices serve HTTPS with.
+    public static func get(_ url: String, timeout: Int = 4, headers: [String] = [], insecure: Bool = false) async throws -> Data {
         let result: Result<Data, DeviceError> = await Task.detached {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-            process.arguments = ["-sS", "--fail", "-m", String(timeout), url]
-            let out = Pipe(), err = Pipe()
+            process.arguments = ["-sS", "--fail", "-m", String(timeout)] + (insecure ? ["-k"] : [])
+                + (headers.isEmpty ? [] : ["-H", "@-"]) + [url]
+            let out = Pipe(), err = Pipe(), input = Pipe()
             process.standardOutput = out
             process.standardError = err
+            process.standardInput = headers.isEmpty ? FileHandle.nullDevice : input
             do { try process.run() } catch { return .failure(DeviceError("\(error)")) }
+            if !headers.isEmpty {
+                input.fileHandleForWriting.write(Data((headers.joined(separator: "\n") + "\n").utf8))
+                try? input.fileHandleForWriting.close()
+            }
             let data = out.fileHandleForReading.readDataToEndOfFile()
             let message = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             process.waitUntilExit()
@@ -126,6 +146,10 @@ public enum HTTP {
 
     public static func json<T: Decodable>(_ type: T.Type, from url: String, snakeCase: Bool = false) async throws -> T {
         let data = try await get(url)
+        return try decode(type, from: data, snakeCase: snakeCase)
+    }
+
+    public static func decode<T: Decodable>(_ type: T.Type, from data: Data, snakeCase: Bool = false) throws -> T {
         let decoder = JSONDecoder()
         if snakeCase { decoder.keyDecodingStrategy = .convertFromSnakeCase }
         do {

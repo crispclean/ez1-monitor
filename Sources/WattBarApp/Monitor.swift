@@ -12,7 +12,9 @@ final class Monitor {
     /// Market prices, when the tariff follows them.
     private(set) var market: SpotPrices?
     private(set) var todayMoney: Money?
-    private(set) var weekMoney: Money?
+    /// The last 7 days, this month and this year, with what came before.
+    private(set) var reports: [Span: Report] = [:]
+    @ObservationIgnored private var dayCache = DayCache()
     @ObservationIgnored private var marketChecked = Date.distantPast
     /// Each new set of live readings, for the notifications.
     @ObservationIgnored var onLive: (Live) -> Void = { _ in }
@@ -111,32 +113,32 @@ final class Monitor {
     private func refreshHistory() async {
         await refreshMarket()
         struct Snapshot: Sendable {
-            var days: [Summary] = []
+            var cache: DayCache
+            var reports: [Span: Report] = [:]
             var curve: [PowerPoint] = []
             var todayMoney: Money?
-            var weekMoney: Money?
         }
-        let (prices, market) = (self.prices, self.market)
+        let (prices, market, cache) = (self.prices, self.market, dayCache)
+        // Past days come from the cache; the first time, this reads the whole year.
         let snapshot = await Task.detached { () -> Snapshot in
-            guard let db = try? Database(readOnly: true) else { return Snapshot() }
+            var snapshot = Snapshot(cache: cache)
+            guard let db = try? Database(readOnly: true) else { return snapshot }
             let history = History(db)
-            let days = history.days(7)
-            var snapshot = Snapshot(days: days, curve: history.curve(of: .now))
-            if let prices {
-                // Per quarter-hour with a dynamic tariff: the expensive part, done here.
-                let money = days.compactMap { history.money(on: $0.start, prices: prices, market: market) }
-                snapshot.weekMoney = money.isEmpty ? nil : money.reduce(.zero, +)
-                if let last = days.last, Calendar.current.isDateInToday(last.start) {
-                    snapshot.todayMoney = history.money(on: last.start, prices: prices, market: market)
-                }
+            for span in Span.allCases {
+                snapshot.reports[span] = snapshot.cache.report(span, history: history, prices: prices, market: market)
+            }
+            snapshot.curve = history.curve(of: .now)
+            if let prices, let last = snapshot.reports[.week]?.days.last, Calendar.current.isDateInToday(last.start) {
+                snapshot.todayMoney = snapshot.cache.money(last.start, history: history, prices: prices, market: market)
             }
             return snapshot
         }.value
-        days = snapshot.days
+        dayCache = snapshot.cache
+        reports = snapshot.reports
+        days = snapshot.reports[.week]?.days ?? []
         curve = snapshot.curve
         today = days.last.flatMap { Calendar.current.isDateInToday($0.start) ? $0 : nil }
         todayMoney = snapshot.todayMoney
-        weekMoney = snapshot.weekMoney
     }
 
     /// Market prices from the cache, fetched again at most every 15 minutes when
@@ -152,6 +154,9 @@ final class Monitor {
         }
         guard var updated = market, Date.now.timeIntervalSince(marketChecked) > 900 else { return }
         marketChecked = .now
-        if await updated.update() { market = updated }
+        // Back to the start of the year (or of the recording), for the year's euros.
+        let yearStart = Calendar.current.date(from: Calendar.current.dateComponents([.year], from: .now))!
+        let first = await Task.detached { (try? Database(readOnly: true)).flatMap { History($0).firstReading } }.value
+        if await updated.update(since: max(yearStart, first ?? .now)) { market = updated }
     }
 }

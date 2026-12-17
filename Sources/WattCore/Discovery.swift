@@ -44,7 +44,7 @@ public enum Discovery {
     }
 
     /// Ask every address on the network; takes a few seconds. Finds web APIs on every
-    /// address, then Huawei inverters (Modbus) among the addresses that exist.
+    /// address, then Modbus inverters (Huawei, SMA) among the addresses that exist.
     public static func scan() async -> [Found] {
         guard let network = localNetwork() else { return [] }
         let probes = Drivers.all.compactMap { type in type.probe.map { (type, $0) } }
@@ -61,10 +61,23 @@ public enum Discovery {
         }
         // The web scan has knocked on every address, so the ARP table now lists the
         // devices that exist; only those are asked about Modbus.
-        let huawei = await huaweiScan(among: Set(network.hosts).subtracting(web.map(\.host)))
-        return (web + huawei)
+        async let modbus = modbusScan(among: Set(network.hosts).subtracting(web.map(\.host)))
+        let withCompanions = await addingCompanions(web)
+        return (withCompanions + (await modbus))
         .sorted { ($0.host.split(separator: ".").compactMap { Int($0) }.last ?? 0)
             < ($1.host.split(separator: ".").compactMap { Int($0) }.last ?? 0) }
+    }
+
+    /// A meter or battery read through a found inverter, listed after it.
+    static func addingCompanions(_ found: [Found]) async -> [Found] {
+        let extra = await withTaskGroup(of: (Int, [Found]).self) { group in
+            for (i, f) in found.enumerated() {
+                guard let type = Drivers.type(for: f.kind) else { continue }
+                group.addTask { (i, await type.companions(host: f.host)) }
+            }
+            return await group.reduce(into: [Int: [Found]]()) { $0[$1.0] = $1.1 }
+        }
+        return found.enumerated().flatMap { i, f in [f] + (extra[i] ?? []) }
     }
 
     /// Fetch many URLs with a single parallel curl (see `HTTP.get` for why curl),
@@ -75,7 +88,7 @@ public enum Discovery {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: dir) }
 
-            var args = ["-s", "--parallel", "--parallel-max", "128", "--connect-timeout", "1", "--max-time", "3"]
+            var args = ["-s", "--parallel", "--parallel-max", "256", "--connect-timeout", "1", "--max-time", "3"]
             for (i, url) in urls.enumerated() {
                 args += ["-o", dir.appendingPathComponent("\(i)").path, url]
             }

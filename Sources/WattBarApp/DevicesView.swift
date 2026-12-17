@@ -22,6 +22,12 @@ final class DeviceEditor {
     var newKind = DeviceEditor.automatic
     var newHost = ""
     var newName = ""
+    /// For a device that wants one (an Enphase gateway).
+    var newToken = ""
+    /// Set when a found device turned out to want a token, to show the field.
+    private(set) var askToken = false
+
+    var needsToken: Bool { askToken || Drivers.type(for: newKind)?.tokenHelp != nil }
     // Prices, as typed: "0,30" and "0.30" both work.
     var importRate = RateFields()
     var exportRate = RateFields()
@@ -92,7 +98,8 @@ final class DeviceEditor {
     func add(kind: String, host: String, name: String? = nil, force: Bool = false) async {
         if kind == Self.automatic { return await addDetected(host: host, name: name) }
         let name = (name?.isEmpty == false ? name! : config.suggestedName(for: kind))
-        let entry = DeviceConfig(name: name, kind: kind, host: host.trimmingCharacters(in: .whitespaces))
+        let token = Drivers.type(for: kind)?.tokenHelp == nil ? nil : newToken
+        let entry = DeviceConfig(name: name, kind: kind, host: host.trimmingCharacters(in: .whitespaces), token: token)
         message = nil
         unreachable = nil
         do {
@@ -113,8 +120,7 @@ final class DeviceEditor {
             }
             try save(updated)
             message = ("Added \(entry.name).", false)
-            newHost = ""
-            newName = ""
+            clearForm()
         } catch {
             busy = false
             message = (error.localizedDescription, true)
@@ -132,11 +138,15 @@ final class DeviceEditor {
         let why = found.isEmpty ? await Discovery.diagnose(host) : nil
         busy = false
         if let why { show(why); return }
-        addAll(found, name: found.count == 1 ? name : nil)
-        if message?.isError == false {
-            newHost = ""
-            newName = ""
-        }
+        await addAll(found, name: found.count == 1 ? name : nil)
+        if message?.isError == false { clearForm() }
+    }
+
+    private func clearForm() {
+        newHost = ""
+        newName = ""
+        newToken = ""
+        askToken = false
     }
 
     private func show(_ diagnosis: Diagnosis) {
@@ -144,14 +154,33 @@ final class DeviceEditor {
         setup = diagnosis.setup
     }
 
-    /// Add found devices that aren't added yet; they answered, so no connection test.
-    func addAll(_ found: [Found], name: String? = nil) {
+    /// Add found devices that aren't added yet; they answered, so no connection test,
+    /// except with a token (an Enphase gateway): without the right one, the form asks.
+    func addAll(_ found: [Found], name: String? = nil) async {
         var updated = config
         var names: [String] = []
+        var found = found.filter { isAdded($0) == nil }
+        if found.contains(where: { Drivers.type(for: $0.kind)?.tokenHelp != nil }) {
+            busy = true
+            do {
+                found = try await Discovery.confirmTokens(found, token: newToken).filter { isAdded($0) == nil }
+                busy = false
+            } catch {
+                busy = false
+                if let f = found.first(where: { Drivers.type(for: $0.kind)?.tokenHelp != nil }) {
+                    newHost = f.host
+                    newKind = Self.automatic
+                }
+                askToken = true
+                message = (error.localizedDescription, true)
+                return
+            }
+        }
         do {
-            for f in found where isAdded(f) == nil {
+            for f in found {
+                let token = Drivers.type(for: f.kind)?.tokenHelp == nil ? nil : newToken
                 let entry = DeviceConfig(name: name?.isEmpty == false ? name! : updated.suggestedName(for: f.kind),
-                                         kind: f.kind, host: f.host)
+                                         kind: f.kind, host: f.host, token: token)
                 try updated.add(entry)
                 names.append(entry.name)
             }
@@ -391,7 +420,7 @@ struct DevicesView: View {
                         if let added = editor.isAdded(f) {
                             Text("Added as \(added.name)").font(.caption).foregroundStyle(.secondary)
                         } else {
-                            Button("Add") { editor.addAll([f]) }
+                            Button("Add") { Task { await editor.addAll([f]) } }
                                 .controlSize(.small)
                                 .disabled(editor.busy)
                         }
@@ -400,7 +429,7 @@ struct DevicesView: View {
                 if editor.found.filter({ editor.isAdded($0) == nil }).count > 1 {
                     HStack {
                         Spacer()
-                        Button("Add all") { editor.addAll(editor.found) }
+                        Button("Add all") { Task { await editor.addAll(editor.found) } }
                             .controlSize(.small)
                             .disabled(editor.busy)
                     }
@@ -431,6 +460,15 @@ struct DevicesView: View {
                     .help("Name (optional)")
             }
             .onSubmit(addManually)
+            if editor.needsToken {
+                SecureField("Token (Enphase gateway, firmware 7 or later)", text: $editor.newToken)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(addManually)
+                Text("Sign in at entrez.enphaseenergy.com with your Enlighten account, choose your system and the gateway's serial number, and paste the token here. It's kept in WattBar's config file, readable only by you.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 if editor.busy {
                     ProgressView().controlSize(.small)

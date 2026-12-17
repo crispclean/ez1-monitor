@@ -11,7 +11,7 @@ import SwiftUI
     if devices { await editor.scan() }
     let content: AnyView = devices
         ? AnyView(DevicesView(monitor: monitor, editor: editor) {}.padding(16).frame(width: 340))
-        : AnyView(PopoverView(monitor: monitor, showWeek: args.contains("--week")))
+        : AnyView(PopoverView(monitor: monitor, period: PopoverView.Period.allCases.first { args.contains("--\($0.rawValue)") } ?? .today))
     let view = content
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.colorScheme, dark ? .dark : .light)

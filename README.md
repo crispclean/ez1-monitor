@@ -13,12 +13,20 @@ WattBar thinks in **roles**, not brands: *solar*, *grid* and *battery*. Each dev
 | Huawei SUN2000 inverter | `huawei-sun2000` | solar | *Modbus-TCP* on for the SDongle, in the FusionSolar app with the installer login (Device commissioning → Settings → Communication configuration → Dongle parameter settings → Modbus-TCP: Enable (unrestricted)) |
 | Huawei power meter, on a SUN2000 | `huawei-meter` | grid | As the SUN2000; add it with the inverter's IP address |
 | Huawei LUNA2000 battery, on a SUN2000 | `huawei-luna2000` | battery | As the SUN2000; add it with the inverter's IP address |
+| Fronius inverter (Symo, Primo, GEN24, Tauro …) | `fronius` | solar | *Solar API* on in the inverter's web interface (Communication → Solar API); on by default with a Datamanager |
+| Fronius Smart Meter, on a Fronius inverter | `fronius-meter` | grid | As the inverter; add it with the inverter's IP address. It must sit at the grid connection |
+| Fronius battery, on a hybrid inverter (GEN24, Symo Hybrid) | `fronius-battery` | battery | As the inverter; add it with the inverter's IP address |
+| SMA inverter (Sunny Boy, Sunny Tripower …) | `sma-inverter` | solar | *Modbus TCP server* on in the inverter's web interface (Device parameters → External communication → Modbus) |
+| Shelly Pro 3EM, 3EM-63, Pro EM, EM Gen3, EM, 3EM | `shelly-em` | grid | Nothing; clamps on the grid cables, and no password on the Shelly |
+| Enphase IQ Gateway (Envoy) | `enphase-envoy` | solar | With firmware 7 or later, a token from [entrez.enphaseenergy.com](https://entrez.enphaseenergy.com) (your Enlighten login), pasted in once |
+| Enphase consumption CTs, on an IQ Gateway | `enphase-meter` | grid | As the gateway, with consumption CTs installed |
 
-The Huawei kinds are new and not yet tested on a real installation. The scan, and adding by IP address, find the inverter and add its power meter and battery with it (on the inverter's own Wi-Fi, use `192.168.1.50:6607`).
+The Huawei, Fronius, SMA, Shelly and Enphase kinds are new and not yet tested on a real installation: they follow each maker's API documentation. The scan, and adding by IP address, find an inverter and add its power meter and battery with it (on a Huawei inverter's own Wi-Fi, use `192.168.1.50:6607`). An Enphase gateway asks for its token when you add it; the token stays in your config file, readable only by you. A Shelly Pro 3EM adds up its three phases' counters, where a Belgian digital meter nets them, so its import and export can come out a little higher than your bill's.
 
 With a grid meter you also see house consumption, how much your own panels cover, and, in Belgium, the quarter-hour average and monthly peak behind the capacity tariff.
 
-- **Euros:** enter your prices (Devices window, or `wattbar prices`) and WattBar shows what your energy cost and what your solar saved, per day and week, and what this month's peak costs in capacity tariff. Prices are fixed, or a formula on the market price from your contract's price list (in Belgium: Belpex × factor + addition, plus network costs and taxes), billed per quarter-hour (dynamic contract) or at the month's average. Market prices come from [Energy-Charts](https://energy-charts.info) (Fraunhofer ISE); the panel then shows the price now, today and tomorrow, the cheapest two hours, and when exporting costs money.
+- **History:** today hour by hour, the last 7 days, this month by day and this year by month, each compared with the same stretch a period earlier (the week before, last month to the same day, last year to the same date) once that was recorded.
+- **Euros:** enter your prices (Devices window, or `wattbar prices`) and WattBar shows what your energy cost and what your solar saved, per day, week, month and year, and what this month's peak costs in capacity tariff. Prices are fixed, or a formula on the market price from your contract's price list (in Belgium: Belpex × factor + addition, plus network costs and taxes), billed per quarter-hour (dynamic contract) or at the month's average. Market prices come from [Energy-Charts](https://energy-charts.info) (Fraunhofer ISE); the panel then shows the price now, today and tomorrow, the cheapest two hours, and when exporting costs money.
 - **Notifications** (Settings → Notifications): before a quarter-hour sets a new month peak, with how much you may still use until the quarter ends; and when solar power has gone to the grid for 10 minutes, a good moment for the dishwasher or the water heater.
 
 ## Install
@@ -115,6 +123,7 @@ Today      0.66 kWh solar · 2.10 kWh imported · 0.05 kWh exported · 23 % self
 | `wattbar` | Power now, today's totals, device details |
 | `wattbar watch [-i 5]` | A line every few seconds |
 | `wattbar history [-d 14]` | Per day: solar, import, export, use, self-sufficiency (kWh) |
+| `wattbar history month\|year` | This month by day, this year by month, compared with last month or last year |
 | `wattbar day [YYYY-MM-DD]` | Hour by hour |
 | `wattbar export` / `json` | All readings as CSV / live readings as JSON |
 | `wattbar prices` | Your tariff, the market price now and the cheapest two hours |
@@ -124,7 +133,7 @@ Today      0.66 kWh solar · 2.10 kWh imported · 0.05 kWh exported · 23 % self
 | `wattbar info [DEVICE]` | Firmware, Wi-Fi and other device facts |
 | `wattbar devices [scan\|kinds]` | List devices, find them on the network, list supported kinds |
 | `wattbar devices add HOST` | Add what answers at an address (a Huawei inverter with its meter and battery) |
-| `wattbar devices add KIND HOST [--name N] [--role R]` | Add a device of a given kind |
+| `wattbar devices add KIND HOST [--name N] [--role R] [--token T]` | Add a device of a given kind (`--token` for an Enphase gateway) |
 | `wattbar devices check HOST` | What's at an address, or why nothing answers and how to switch it on |
 | `wattbar devices remove\|rename NAME [NEW]` | Remove (history stays) or rename (history follows) |
 | `wattbar control DEVICE on\|off\|limit [W]` | Switch an inverter's output or set its limit |
@@ -138,7 +147,7 @@ The logger records every device once a minute into `~/.local/share/wattbar/histo
 
 ## Adding a device
 
-A driver is one file in `Sources/WattCore/Drivers/` that reads the device's local API and returns a `Reading`; add it to `Drivers.all`. A `probe` (port, path, check on the answer) lets the scan find it; `setup` (how to switch local access on) and `ports` let WattBar explain why it doesn't answer.
+A driver is one file in `Sources/WattCore/Drivers/` that reads the device's local API and returns a `Reading`; add it to `Drivers.all`. A `probe` (port, path, check on the answer) lets the scan find it; `setup` (how to switch local access on) and `ports` let WattBar explain why it doesn't answer. `companions(host:)` lists a meter or battery read through the same device, and `tokenHelp` marks a device that wants a token (`init(host:token:)`).
 
 ```swift
 public struct MyBattery: Driver {
@@ -173,7 +182,7 @@ Requests go through `/usr/bin/curl` rather than URLSession, because macOS Local 
 
 ## Security
 
-The EZ1 (port 8050) and the P1 Meter ([API docs](https://api-documentation.homewizard.com/)) have no authentication: anyone on your network can read them and switch the inverter off. Don't port-forward them; use a VPN to reach home. Huawei's Modbus-TCP has no authentication either, and also accepts commands, so the same applies.
+The EZ1 (port 8050) and the P1 Meter ([API docs](https://api-documentation.homewizard.com/)) have no authentication: anyone on your network can read them and switch the inverter off. Don't port-forward them; use a VPN to reach home. Huawei's and SMA's Modbus TCP, Fronius's Solar API and Shelly's local API have no authentication either (Modbus also accepts commands), so the same applies. An Enphase token is sent to the gateway only, through curl's standard input so it doesn't show in the process list.
 
 WattBar itself only talks to your devices, plus Energy-Charts for market prices when your tariff follows them, and GitHub a few times a day to see if there's a new version (GitHub sees your IP address; nothing about you or your devices is sent). Switch that off under Settings → *Check for Updates Automatically*.
 

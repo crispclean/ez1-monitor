@@ -12,6 +12,7 @@ let usage = """
 
     History (recorded by the background logger)
       wattbar history [-d DAYS]          per day: solar, import, export, use
+      wattbar history month | year       this month by day, this year by month, vs. before
       wattbar day [YYYY-MM-DD]           hour by hour (default today)
       wattbar export                     every reading as CSV
 
@@ -26,7 +27,7 @@ let usage = """
       wattbar devices add HOST           add what answers there (type detected)
       wattbar devices check HOST         what's at an address, or why nothing answers
       wattbar devices kinds              supported device kinds
-      wattbar devices add KIND HOST [--name NAME] [--role solar|grid|battery]
+      wattbar devices add KIND HOST [--name NAME] [--role solar|grid|battery] [--token TOKEN]
       wattbar devices remove NAME
       wattbar devices rename NAME NEW-NAME
       wattbar control DEVICE on|off      switch an inverter's output
@@ -53,7 +54,12 @@ struct CLI {
             case "watch": try await watch(interval: try option("-i", &args) ?? 5)
             case "info": try await info(args.first)
             case "json": try await json()
-            case "history": try await history(days: Int(try option("-d", &args) ?? 14))
+            case "history":
+                if let span = args.first.flatMap(Span.init(rawValue:)) {
+                    try await history(span)
+                } else {
+                    try await history(days: Int(try option("-d", &args) ?? 14))
+                }
             case "day": try day(args.first)
             case "export": try export()
             case "prices": try await prices(args)
@@ -239,50 +245,108 @@ func history(days count: Int) async throws {
     let history = History(try Database(readOnly: true))
     let prices = Config.load().prices
     let market = await marketPrices(prices)
-    let days = history.days(max(1, count))
+    var cache = DayCache()
+    let today = Calendar.current.startOfDay(for: .now)
+    let days = cache.days(from: Calendar.current.date(byAdding: .day, value: 1 - max(1, count), to: today)!,
+                          to: .now, history: history)
     guard !days.isEmpty else { throw DeviceError("no readings in the last \(count) days.") }
-    let hasGrid = days.contains { $0.flows[.grid] != nil }
-    let hasBattery = days.contains { $0.flows[.battery] != nil }
-    let label = { (d: Summary) in d.start.formatted(.dateTime.weekday(.abbreviated).day(.twoDigits).month(.abbreviated)) }
+    let money = prices.map { p in days.map { cache.money($0.start, history: history, prices: p, market: market) } }
+    table(days, money: money, label: { $0.formatted(.dateTime.weekday(.abbreviated).day(.twoDigits).month(.abbreviated)) },
+          history: history, prices: prices)
+}
+
+/// This month by day or this year by month, with the same stretch a period earlier.
+func history(_ span: Span) async throws {
+    let history = History(try Database(readOnly: true))
+    let prices = Config.load().prices
+    let year = Calendar.current.date(from: Calendar.current.dateComponents([.year], from: .now))!
+    let market = await marketPrices(prices, since: span == .year ? max(year, history.firstReading ?? .now) : nil)
+    var cache = DayCache()
+    let report = cache.report(span, history: history, prices: prices, market: market)
+    guard !report.bars.isEmpty else { throw DeviceError("nothing recorded this \(span.rawValue).") }
+    let cal = Calendar.current
+    let money = prices.map { p in
+        report.bars.map { bar -> Money? in
+            let end = span == .year ? cal.date(byAdding: .month, value: 1, to: bar.start)! : cal.date(byAdding: .day, value: 1, to: bar.start)!
+            let values = report.days.filter { $0.start >= bar.start && $0.start < end }
+                .compactMap { cache.money($0.start, history: history, prices: p, market: market) }
+            return values.isEmpty ? nil : values.reduce(.zero, +)
+        }
+    }
+    let label: (Date) -> String = span == .year
+        ? { $0.formatted(.dateTime.month(.wide)) }
+        : { $0.formatted(.dateTime.weekday(.abbreviated).day(.twoDigits).month(.abbreviated)) }
+    switch span {
+    case .week: print("Last 7 days")
+    case .month: print(report.start.formatted(.dateTime.month(.wide).year()))
+    case .year: print(report.start.formatted(.dateTime.year()))
+    }
+    print()
+    table(report.bars, money: money, label: label, history: history, prices: prices, footer: comparison(report))
+}
+
+/// "Compared with 1–17 Nov: used −8 %, solar +20 %."
+func comparison(_ r: Report) -> String? {
+    func percent(_ c: Double) -> String {
+        let p = Int((c * 100).rounded())
+        return p == 0 ? "±0 %" : p > 0 ? "+\(p) %" : "−\(-p) %"
+    }
+    let parts = [r.change(\.used).map { "used \(percent($0))" }, r.change(\.solar).map { "solar \(percent($0))" },
+                 r.change(\.imported).map { "import \(percent($0))" }].compactMap { $0 }
+    let range = r.span == .week ? "the week before"
+        : (r.previousStart..<r.previousEnd.addingTimeInterval(-1)).formatted(.interval.day().month(.abbreviated).year())
+    guard !parts.isEmpty else {
+        return "Nothing to compare with yet: \(range) wasn't recorded from its start."
+    }
+    return "Compared with \(range): " + parts.joined(separator: ", ") + "."
+}
+
+/// One line per day (or month), with totals.
+func table(_ rows: [Summary], money: [Money?]?, label: (Date) -> String, history: History,
+           prices: Prices?, footer: String? = nil) {
+    let hasGrid = rows.contains { $0.flows[.grid] != nil }
+    let hasBattery = rows.contains { $0.flows[.battery] != nil }
+    let width = max(12, (rows.map { label($0.start).count }.max() ?? 0) + 2)
 
     if !hasGrid {
-        let top = days.compactMap(\.solar).max() ?? 0
-        print("date            solar     peak")
-        for d in days {
+        let top = rows.compactMap(\.solar).max() ?? 0
+        print(pad("date", width) + "   solar     peak")
+        for d in rows {
             let peak = d.peak[.solar].map { Format.watts($0) } ?? "—"
-            print(pad(label(d), 12) + num(d.solar, 8) + " kWh" + pad(peak, 8, left: true) + "  " + bar(d.solar ?? 0, top))
+            print(pad(label(d.start), width) + num(d.solar, 8) + " kWh" + pad(peak, 8, left: true) + "  " + bar(d.solar ?? 0, top))
         }
-        print(pad("total", 12) + num(days.compactMap(\.solar).reduce(0, +), 8) + " kWh")
+        print(pad("total", width) + num(rows.compactMap(\.solar).reduce(0, +), 8) + " kWh")
     } else {
         func euros(_ m: Money?) -> String {
             prices == nil ? "" : pad(m.map { Format.euros($0.cost) } ?? "—", 9, left: true)
                 + pad(m.map { Format.euros($0.solarValue) } ?? "—", 9, left: true)
         }
-        print(pad("date", 12) + ["solar", "import", "export"].map { pad($0, 8, left: true) }.joined()
+        print(pad("date", width) + ["solar", "import", "export"].map { pad($0, 8, left: true) }.joined()
               + (hasBattery ? ["charge", "dischg"].map { pad($0, 8, left: true) }.joined() : "")
               + pad("used", 8, left: true) + pad("own", 7, left: true)
               + (prices == nil ? "" : pad("cost", 9, left: true) + pad("saved", 9, left: true)))
-        for d in days {
+        for (i, d) in rows.enumerated() {
             let own = d.selfSufficiency.map { pad(Format.percent($0), 7, left: true) } ?? pad("—", 7, left: true)
-            print(pad(label(d), 12) + num(d.solar, 8) + num(d.imported, 8) + num(d.exported, 8)
+            print(pad(label(d.start), width) + num(d.solar, 8) + num(d.imported, 8) + num(d.exported, 8)
                   + (hasBattery ? num(d.flows[.battery]?.input, 8) + num(d.flows[.battery]?.output, 8) : "")
-                  + num(d.used, 8) + own + euros(prices.flatMap { history.money(on: d.start, prices: $0, market: market) })
-                  + (d.partial ? "  *" : ""))
+                  + num(d.used, 8) + own + euros(money?[i]) + (d.partial ? "  *" : ""))
         }
-        func total(_ f: (Summary) -> Double?) -> String { num(days.compactMap(f).reduce(0, +), 8) }
-        let money = days.compactMap { d in prices.flatMap { history.money(on: d.start, prices: $0, market: market) } }
-        print(pad("total", 12) + total(\.solar) + total(\.imported) + total(\.exported)
+        func total(_ f: (Summary) -> Double?) -> String { num(rows.compactMap(f).reduce(0, +), 8) }
+        let known = money?.compactMap { $0 } ?? []
+        print(pad("total", width) + total(\.solar) + total(\.imported) + total(\.exported)
               + (hasBattery ? total { $0.flows[.battery]?.input } + total { $0.flows[.battery]?.output } : "")
-              + total(\.used) + (prices == nil ? "" : pad("", 7) + euros(money.isEmpty ? nil : money.dropFirst().reduce(money[0], +))))
+              + total(\.used) + (prices == nil ? "" : pad("", 7) + euros(known.isEmpty ? nil : known.reduce(.zero, +))))
+        if let footer { print("\n" + footer) }
         print("\nkWh. used = solar + import − export (± battery); own = share of use not from the grid.")
         if let prices {
             print("cost = import × price − export × price; saved = own power not bought, plus the export."
                   + (prices.usesMarket ? (prices.billing == .quarter ? " Per quarter-hour at its market price." : " At the month's average market price.") : ""))
         }
-        if days.contains(where: \.partial) {
-            print("* logging started during this day, so its grid totals are incomplete.")
+        if rows.contains(where: \.partial) {
+            print("* logging started during this period, so its grid totals are incomplete.")
         }
     }
+    if !hasGrid, let footer { print("\n" + footer) }
     if let first = history.firstReading {
         print("Recording since \(first.formatted(date: .abbreviated, time: .shortened)). "
               + "Gaps mean the Mac was asleep or off the network.")
@@ -336,10 +400,10 @@ func day(_ argument: String?) throws {
 }
 
 /// Market prices for the configured zone, brought up to date.
-func marketPrices(_ prices: Prices?) async -> SpotPrices? {
+func marketPrices(_ prices: Prices?, since: Date? = nil) async -> SpotPrices? {
     guard let prices, prices.usesMarket else { return nil }
     var market = SpotPrices.load(zone: prices.zone)
-    await market.update()
+    await market.update(since: since)
     return market
 }
 
@@ -497,8 +561,11 @@ func devicesCommand(_ args: inout [String]) async throws {
     case "add":
         let name = stringOption("--name", &args)
         let roleName = stringOption("--role", &args)
-        if args.count == 1, roleName == nil { return try await addDetected(host: args[0], name: name, config: &config) }
-        guard args.count >= 2 else { throw DeviceError("usage: wattbar devices add HOST, or wattbar devices add KIND HOST [--name NAME] [--role ROLE]") }
+        let token = stringOption("--token", &args)
+        if args.count == 1, roleName == nil {
+            return try await addDetected(host: args[0], name: name, token: token, config: &config)
+        }
+        guard args.count >= 2 else { throw DeviceError("usage: wattbar devices add HOST [--token T], or wattbar devices add KIND HOST [--name NAME] [--role ROLE] [--token T]") }
         let (kind, host) = (args[0], args[1])
         guard let type = Drivers.type(for: kind) else {
             throw DeviceError("unknown kind '\(kind)'. Supported: \(Drivers.all.map { $0.kind }.joined(separator: ", "))")
@@ -508,7 +575,8 @@ func devicesCommand(_ args: inout [String]) async throws {
             guard let r = Role(rawValue: roleName) else { throw DeviceError("role must be solar, grid or battery") }
             role = r == type.role ? nil : r
         }
-        let entry = DeviceConfig(name: name ?? config.suggestedName(for: kind), kind: kind, host: host, role: role)
+        if token != nil, type.tokenHelp == nil { throw DeviceError("\(type.title) doesn't take a token") }
+        let entry = DeviceConfig(name: name ?? config.suggestedName(for: kind), kind: kind, host: host, role: role, token: token)
         try config.add(entry)
         try config.save()
         print("Added \(entry.name): \(type.title) at \(host)")
@@ -537,10 +605,11 @@ func devicesCommand(_ args: inout [String]) async throws {
 
 /// `wattbar devices add HOST [--name NAME]`: adds every supported device that answers
 /// there, such as a Huawei inverter with its power meter and battery.
-func addDetected(host: String, name: String?, config: inout Config) async throws {
+func addDetected(host: String, name: String?, token: String?, config: inout Config) async throws {
     print("Looking at \(host) …")
-    let found = await Discovery.identify(host)
+    var found = await Discovery.identify(host)
     guard !found.isEmpty else { throw DeviceError((await Discovery.diagnose(host)).text) }
+    found = try await Discovery.confirmTokens(found, token: token)
     var added = 0
     for f in found {
         if let existing = config.devices.first(where: { $0.kind == f.kind && $0.host == f.host }) {
@@ -548,7 +617,8 @@ func addDetected(host: String, name: String?, config: inout Config) async throws
             continue
         }
         let entry = DeviceConfig(name: (found.count == 1 ? name : nil) ?? config.suggestedName(for: f.kind),
-                                 kind: f.kind, host: f.host)
+                                 kind: f.kind, host: f.host,
+                                 token: Drivers.type(for: f.kind)?.tokenHelp == nil ? nil : token)
         try config.add(entry)
         print("Added \(entry.name): \(f.title) at \(f.host) (\(f.description))")
         added += 1

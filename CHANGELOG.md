@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.12.0 (2026-12-17)
+
+- Month and year: the history card has *Today*, *7 Days*, *Month* (by day) and *Year* (by month), with what your energy cost and solar saved over that period. `wattbar history month` and `wattbar history year` show the same in the terminal.
+- Each period is compared with the same stretch a period earlier: the week before, last month up to the same day, last year up to the same date. The comparison appears once that stretch was recorded from its start.
+- Days that are over are added up once and kept, so the year view stays quick. Market prices are fetched back to the start of the year (or of your recording) for the year's euros.
+- More brands, from their API documentation (not yet tested on real installations):
+  - **Fronius** inverters through the Solar API, with the Smart Meter and a hybrid inverter's battery (`fronius`, `fronius-meter`, `fronius-battery`). The scan finds the inverter and adds the meter and battery with it.
+  - **SMA** inverters through Modbus TCP (`sma-inverter`), found by the scan once Modbus is switched on.
+  - **Shelly** energy meters on the grid cables: Pro 3EM, 3EM-63, Pro EM, EM Gen3, and the first-generation EM and 3EM (`shelly-em`).
+  - **Enphase IQ Gateway** with its production and consumption CTs (`enphase-envoy`, `enphase-meter`). Firmware 7 and later want a token: the Devices window asks for it, or `wattbar devices add IP --token TOKEN`. The config file is then readable only by you.
+
 ## 2.11.0 (2026-12-17)
 
 - Prices can follow the market: a formula from your contract's price list (market price × factor + addition in €/MWh, plus network costs and taxes in €/kWh), for import and export, in the Devices window or with `wattbar prices import market 1 12 0.15`.

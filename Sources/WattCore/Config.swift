@@ -29,19 +29,22 @@ public struct DeviceConfig: Codable, Sendable, Hashable, Identifiable {
     public var host: String
     /// Defaults to the driver's role; set it to use a meter for something else.
     public var role: Role?
+    /// For devices that want one (an Enphase gateway with firmware 7 or later).
+    public var token: String?
 
     public var id: String { name }
 
-    public init(name: String, kind: String, host: String, role: Role? = nil) {
+    public init(name: String, kind: String, host: String, role: Role? = nil, token: String? = nil) {
         self.name = name
         self.kind = kind
         self.host = host
         self.role = role
+        self.token = token?.isEmpty == true ? nil : token
     }
 }
 
 /// ~/.config/wattbar/config.json:
-/// { "devices": [ { "name", "kind", "host", "role"? } ], "prices"?: { "import", "export", "capacity"? } }
+/// { "devices": [ { "name", "kind", "host", "role"?, "token"? } ], "prices"?: { "import", "export", "capacity"? } }
 public struct Config: Codable, Sendable {
     public var devices: [DeviceConfig] = []
     /// For euros next to kWh; none until you enter your tariff.
@@ -70,6 +73,10 @@ public struct Config: Codable, Sendable {
         try FileManager.default.createDirectory(at: Paths.config.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try encoder.encode(self).write(to: Paths.config)
+        // A device token is a password of sorts: only you may read the file then.
+        if devices.contains(where: { $0.token != nil }) {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Paths.config.path)
+        }
     }
 
     /// Resolve each entry to a driver. Unknown kinds are an error, so typos surface.
@@ -98,7 +105,8 @@ public struct Config: Codable, Sendable {
         guard !devices.contains(where: { $0.name == name }) else {
             throw DeviceError("a device named '\(name)' already exists")
         }
-        let entry = DeviceConfig(name: name, kind: device.kind, host: host, role: device.role)
+        let entry = DeviceConfig(name: name, kind: device.kind, host: host, role: device.role,
+                                 token: device.token?.trimmingCharacters(in: .whitespacesAndNewlines))
         _ = try Device(entry)   // known kind
         devices.append(entry)
     }

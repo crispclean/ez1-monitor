@@ -158,13 +158,22 @@ struct PopoverView: View {
     let updater: Updater?
     let alerts: Alerts?
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var showWeek: Bool
+    @State private var period: Period
 
-    init(monitor: Monitor, updater: Updater? = nil, alerts: Alerts? = nil, showWeek: Bool = false) {
+    init(monitor: Monitor, updater: Updater? = nil, alerts: Alerts? = nil, period: Period = .today) {
         self.monitor = monitor
         self.updater = updater
         self.alerts = alerts
-        _showWeek = State(initialValue: showWeek)
+        _period = State(initialValue: period)
+    }
+
+    /// What the history card shows.
+    enum Period: String, CaseIterable, Identifiable {
+        case today, week, month, year
+
+        var id: Self { self }
+        var title: String { ["today": "Today", "week": "7 Days", "month": "Month", "year": "Year"][rawValue]! }
+        var span: Span? { Span(rawValue: rawValue) }
     }
     @AppStorage(MenuBarLayout.key) private var menuBarLayout = MenuBarLayout.horizontal
     @Environment(\.isSnapshot) private var isSnapshot
@@ -533,25 +542,26 @@ struct PopoverView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     if isSnapshot {
-                        SegmentedLookalike(titles: ["Today", "Last 7 days"], selected: showWeek ? 1 : 0)
+                        SegmentedLookalike(titles: Period.allCases.map(\.title),
+                                           selected: Period.allCases.firstIndex(of: period)!)
                     } else {
-                        Picker("Period", selection: $showWeek) {
-                            Text("Today").tag(false)
-                            Text("Last 7 days").tag(true)
+                        Picker("Period", selection: $period) {
+                            ForEach(Period.allCases) { Text($0.title).tag($0) }
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         .fixedSize()
                     }
                     Spacer()
-                    Badge(text: showWeek ? (monitor.days.contains { $0.used != nil } ? "kWh used" : "kWh") : "W")
+                    Badge(text: badge)
                 }
-                if showWeek { weekChart } else { todayChart }
+                if period == .today { todayChart } else if let report { barChart(report) } else { placeholder }
                 Divider()
                 HStack(spacing: 0) { ForEach(periodStats, id: \.label) { stat($0.value, $0.label) } }
+                if let report, let line = comparison(report) { line }
                 if let money = periodMoney { moneyLine(money) }
-                if !showWeek, monitor.has(.grid), monitor.today?.flows[.grid]?.partial == true {
-                    Text("* Logging started during today, so today's grid totals are incomplete.")
+                if monitor.has(.grid), (period == .today ? monitor.today : report?.total)?.flows[.grid]?.partial == true {
+                    Text("* Logging started during \(period == .today ? "today" : "this period"), so its grid totals are incomplete.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -559,8 +569,21 @@ struct PopoverView: View {
         }
     }
 
+    /// The chosen period's totals; nil for today, which is drawn from the live curve.
+    private var report: Report? { period.span.flatMap { monitor.reports[$0] } }
+
+    private var badge: String {
+        let usage = report?.days.contains { $0.used != nil } ?? false
+        switch period {
+        case .today: return "W"
+        case .week: return usage ? "kWh used" : "kWh"
+        case .month: return Date.now.formatted(.dateTime.month(.abbreviated)) + " · kWh"
+        case .year: return Date.now.formatted(.dateTime.year()) + " · kWh"
+        }
+    }
+
     /// Euros for what the chart shows, once prices are entered.
-    private var periodMoney: Money? { showWeek ? monitor.weekMoney : monitor.todayMoney }
+    private var periodMoney: Money? { period == .today ? monitor.todayMoney : report?.money }
 
     private func moneyLine(_ m: Money) -> some View {
         HStack(spacing: 4) {
@@ -576,28 +599,51 @@ struct PopoverView: View {
               + "plus the export. Prices are set in the Devices window.")
     }
 
-    /// Totals for what the chart shows: today since midnight, or the last 7 days.
+    /// "Used −8 % · solar +20 % vs. 1–17 Nov", once that stretch was recorded.
+    private func comparison(_ r: Report) -> Text? {
+        func percent(_ change: Double) -> String {
+            let p = Int((change * 100).rounded())
+            return p == 0 ? "±0 %" : p > 0 ? "+\(p) %" : "−\(-p) %"
+        }
+        var parts: [Text] = []
+        if let c = r.change(\.used) {
+            parts.append(Text("Used \(percent(c))").foregroundStyle(c <= 0 ? Color.green : .secondary))
+        }
+        if monitor.has(.solar), let c = r.change(\.solar) {
+            parts.append(Text("\(parts.isEmpty ? "Solar" : "solar") \(percent(c))").foregroundStyle(c >= 0 ? solarColor : .secondary))
+        }
+        guard let first = parts.first else { return nil }
+        let last = r.previousEnd.addingTimeInterval(-1)
+        let range: String
+        switch r.span {
+        case .week: range = "the week before"
+        case .month: range = (r.previousStart..<last).formatted(.interval.day().month(.abbreviated))
+        case .year: range = (r.previousStart..<last).formatted(.interval.day().month(.abbreviated).year())
+        }
+        let line = parts.dropFirst().reduce(first) { $0 + Text(" · ").foregroundStyle(.secondary) + $1 }
+        return line + Text(" vs. \(range)").foregroundStyle(.secondary)
+    }
+
+    /// Totals for what the chart shows: today since midnight, or the period so far.
     private var periodStats: [(value: String, label: String)] {
-        func kWh(_ v: Double?, _ mark: String = "") -> String { v.map { String(format: "%.2f", $0) + mark } ?? "—" }
-        func sum(_ values: [Double?]) -> Double? {
-            let known = values.compactMap { $0 }
-            return known.isEmpty ? nil : known.reduce(0, +)
+        func kWh(_ v: Double?, _ mark: String = "") -> String {
+            v.map { String(format: $0 >= 100 ? "%.0f" : $0 >= 10 ? "%.1f" : "%.2f", $0) + mark } ?? "—"
         }
-        let days = monitor.days
-        if monitor.has(.grid) {
-            if showWeek {
-                return [(kWh(sum(days.map(\.imported))), "kWh imported"), (kWh(sum(days.map(\.exported))), "kWh exported"),
-                        (kWh(sum(days.map(\.used))), "kWh used")]
+        let star = { (s: Summary?) in s?.flows[.grid]?.partial == true ? "*" : "" }
+        if period != .today {
+            let t = report?.total
+            if monitor.has(.grid) {
+                return [(kWh(t?.imported, star(t)), "kWh imported"), (kWh(t?.exported, star(t)), "kWh exported"),
+                        (kWh(t?.used, star(t)), "kWh used")]
             }
-            let t = monitor.today
-            let star = t?.flows[.grid]?.partial == true ? "*" : ""
-            return [(kWh(t?.imported, star), "kWh imported"), (kWh(t?.exported, star), "kWh exported"),
-                    (kWh(t?.used, star), "kWh used")]
-        }
-        if showWeek {
-            let solar = days.compactMap(\.solar)
-            return [(kWh(sum(solar)), "kWh solar"), (kWh(solar.max()), "kWh best day"),
+            let solar = report?.days.compactMap(\.solar) ?? []
+            return [(kWh(t?.solar), "kWh solar"), (kWh(solar.max()), "kWh best day"),
                     (kWh(solar.isEmpty ? nil : solar.reduce(0, +) / Double(solar.count)), "kWh a day")]
+        }
+        if monitor.has(.grid) {
+            let t = monitor.today
+            return [(kWh(t?.imported, star(t)), "kWh imported"), (kWh(t?.exported, star(t)), "kWh exported"),
+                    (kWh(t?.used, star(t)), "kWh used")]
         }
         return [(kWh(monitor.todaySolar), "kWh solar"),
                 (monitor.peakSolarToday.map { "\(Int($0))" } ?? "—", "W peak"),
@@ -649,27 +695,30 @@ struct PopoverView: View {
         }
     }
 
+    /// A bar per day (7 days, month) or per month (year): own energy and the grid's.
     @ViewBuilder
-    private var weekChart: some View {
-        if monitor.days.isEmpty {
+    private func barChart(_ report: Report) -> some View {
+        if report.bars.isEmpty {
             placeholder
         } else {
-            let usage = monitor.days.contains { $0.used != nil }
+            let usage = report.days.contains { $0.used != nil }
             // With a battery, "own" energy is solar or stored solar.
             let own = !usage ? "Solar" : monitor.has(.battery) ? "Own" : "From solar"
-            Chart(monitor.days) { d in
-                BarMark(x: .value("Day", d.start, unit: .day), y: .value("kWh", usage ? d.fromOwn ?? d.solar ?? 0 : d.solar ?? 0))
+            let unit: Calendar.Component = report.span == .year ? .month : .day
+            let labelled = report.span != .month   // the month's 31 bars are too narrow for totals
+            Chart(report.bars) { d in
+                BarMark(x: .value("Date", d.start, unit: unit), y: .value("kWh", usage ? d.fromOwn ?? d.solar ?? 0 : d.solar ?? 0))
                     .foregroundStyle(by: .value("Source", own))
                     .cornerRadius(2)
                 if usage, let grid = d.imported {
-                    BarMark(x: .value("Day", d.start, unit: .day), y: .value("kWh", grid))
+                    BarMark(x: .value("Date", d.start, unit: unit), y: .value("kWh", grid))
                         .foregroundStyle(by: .value("Source", "From grid"))
                         .cornerRadius(2)
                 }
-                // The day's total above its bar.
-                let total = usage ? (d.fromOwn ?? d.solar ?? 0) + (d.imported ?? 0) : d.solar ?? 0
-                if total > 0 {
-                    PointMark(x: .value("Day", d.start, unit: .day), y: .value("kWh", total))
+                // The total above its bar.
+                let total = barTotal(d, usage: usage)
+                if labelled, total > 0 {
+                    PointMark(x: .value("Date", d.start, unit: unit), y: .value("kWh", total))
                         .opacity(0)
                         .annotation(position: .top, spacing: 2) {
                             Text(String(format: total < 10 ? "%.1f" : "%.0f", total))
@@ -679,20 +728,44 @@ struct PopoverView: View {
                         }
                 }
             }
-            .chartYScale(domain: 0...(weekMax * 1.25))
+            .chartYScale(domain: 0...(max(report.bars.map { barTotal($0, usage: usage) }.max() ?? 0, 0.1) * (labelled ? 1.25 : 1.05)))
             .chartForegroundStyleScale(domain: usage ? [own, "From grid"] : [own],
                                        range: usage ? [solarColor, gridColor] : [solarColor])
             .chartLegend(usage ? .visible : .hidden)
             .chartLegend(position: .top, alignment: .leading, spacing: 6)
-            .chartXScale(domain: weekDomain)
+            .chartXScale(domain: report.start...report.end)
             .chartYAxis { AxisMarks(position: .leading) { v in
                 AxisGridLine()
                 AxisValueLabel { if let k = v.as(Double.self) { Text(String(format: "%g", k)) } }
             } }
-            .chartXAxis { AxisMarks(values: .stride(by: .day)) {
-                AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
-            } }
+            .chartXAxis { xAxis(report) }
             .frame(height: 110)
+        }
+    }
+
+    private func barTotal(_ d: Summary, usage: Bool) -> Double {
+        usage ? (d.fromOwn ?? d.solar ?? 0) + (d.imported ?? 0) : d.solar ?? 0
+    }
+
+    private func xAxis(_ report: Report) -> some AxisContent {
+        let cal = Calendar.current
+        switch report.span {
+        case .week:
+            return AnyAxisContent(AxisMarks(values: .stride(by: .day)) {
+                AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
+            })
+        case .month:
+            // The 1st, 8th, 15th …, under the middle of their bar.
+            let days = stride(from: 0, to: cal.range(of: .day, in: .month, for: report.start)?.count ?? 30, by: 7).map {
+                cal.date(byAdding: .day, value: $0, to: report.start)!.addingTimeInterval(12 * 3600)
+            }
+            return AnyAxisContent(AxisMarks(values: days) {
+                AxisValueLabel(format: .dateTime.day(), anchor: .top)
+            })
+        case .year:
+            return AnyAxisContent(AxisMarks(values: .stride(by: .month)) {
+                AxisValueLabel(format: .dateTime.month(.narrow), centered: true)
+            })
         }
     }
 
@@ -948,19 +1021,6 @@ struct PopoverView: View {
         return from...to
     }
 
-    /// The tallest day in the week chart, to leave room for its label.
-    private var weekMax: Double {
-        let usage = monitor.days.contains { $0.used != nil }
-        let totals = monitor.days.map { d in usage ? (d.fromOwn ?? d.solar ?? 0) + (d.imported ?? 0) : d.solar ?? 0 }
-        return max(totals.max() ?? 0, 0.1)
-    }
-
-    private var weekDomain: ClosedRange<Date> {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: .now)
-        return cal.date(byAdding: .day, value: -6, to: today)!...cal.date(byAdding: .day, value: 1, to: today)!
-    }
-
     private var placeholder: some View {
         Text("No history yet. Click Start recording in the Devices window.")
             .font(.caption)
@@ -1035,6 +1095,7 @@ private struct SegmentedLookalike: View {
             ForEach(titles.indices, id: \.self) { i in
                 Text(titles[i])
                     .font(.system(size: 12, weight: i == selected ? .semibold : .regular))
+                    .fixedSize()
                     .foregroundStyle(i == selected ? .primary : .secondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 3)

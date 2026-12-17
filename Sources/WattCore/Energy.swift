@@ -26,6 +26,9 @@ public struct Summary: Sendable, Identifiable {
     public var flows: [Role: Flow] = [:]
     /// Highest power per role in the period.
     public var peak: [Role: Double] = [:]
+    /// For several periods combined: their use added up, as only periods with a grid
+    /// meter know theirs (solar from before the meter was added isn't use).
+    var combinedUse: (used: Double, fromOwn: Double)?
 
     public var id: Date { start }
 
@@ -43,13 +46,17 @@ public struct Summary: Sendable, Identifiable {
     /// What the house used: everything that came in minus what went out or into storage.
     /// Only known with a grid meter.
     public var used: Double? {
+        if let combinedUse { return combinedUse.used }
         guard let grid = flows[.grid] else { return nil }
         let battery = flows[.battery] ?? Flow()
         return max(0, (solar ?? 0) + grid.input - grid.output - battery.input + battery.output)
     }
 
     /// Part of `used` that didn't come from the grid (panels, battery).
-    public var fromOwn: Double? { used.map { max(0, $0 - (imported ?? 0)) } }
+    public var fromOwn: Double? {
+        if let combinedUse { return combinedUse.fromOwn }
+        return used.map { max(0, $0 - (imported ?? 0)) }
+    }
 
     /// Share of use covered without the grid.
     public var selfSufficiency: Double? {

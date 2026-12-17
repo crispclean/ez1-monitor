@@ -80,32 +80,35 @@ extension Discovery {
             .filter { port == nil || $0.1.port == port }
         let urls = probes.map { "http://\(name)\($0.1.port == 80 ? "" : ":\($0.1.port)")\($0.1.path)" }
         let modbusPorts = port.map { [$0] } ?? HuaweiSUN2000.ports
-        let huawei = Task { await huaweiAt(name, ports: modbusPorts) }   // meanwhile
+        let modbus = Task { await modbusAt(name, ports: modbusPorts) }   // meanwhile
         let answers = await fetchAll(urls)
         let found = answers.compactMap { index, data -> Found? in
             let (type, probe) = probes[index]
             return probe.identify(data).map { Found(kind: type.kind, title: type.title, host: name, description: $0) }
         }
-        return found + (await huawei.value)
+        return (await addingCompanions(found)) + (await modbus.value)
     }
 
-    /// Huawei inverters on the addresses that exist: a scan only finds web APIs, and
+    /// Modbus inverters on the addresses that exist: a scan only finds web APIs, and
     /// knocking on Modbus ports of every address would be slow.
-    static func huaweiScan(among hosts: Set<String>) async -> [Found] {
+    static func modbusScan(among hosts: Set<String>) async -> [Found] {
         let candidates = Ports.neighbours().intersection(hosts)
         return await withTaskGroup(of: [Found].self) { group in
-            for host in candidates { group.addTask { await huaweiAt(host, ports: HuaweiSUN2000.ports) } }
+            for host in candidates { group.addTask { await modbusAt(host, ports: HuaweiSUN2000.ports) } }
             return await group.reduce(into: []) { $0 += $1 }
         }
     }
 
-    /// The Huawei devices at an address, on the first Modbus port that's open.
-    static func huaweiAt(_ host: String, ports: [Int]) async -> [Found] {
+    /// The Modbus devices at an address, on the first port that's open: a Huawei
+    /// inverter (with its meter and battery), or an SMA inverter.
+    static func modbusAt(_ host: String, ports: [Int]) async -> [Found] {
         for port in ports {
             guard await Ports.check(host, port: port, timeout: 1) == .open else { continue }
             let address = port == 502 ? host : "\(host):\(port)"
-            let found = await HuaweiSUN2000.identify(address)
-            if !found.isEmpty { return found }
+            let huawei = await HuaweiSUN2000.identify(address)
+            if !huawei.isEmpty { return huawei }
+            let sma = await SMAInverter.identify(address)
+            if !sma.isEmpty { return sma }
         }
         return []
     }
@@ -201,6 +204,10 @@ extension Discovery {
             // The kinds that use those ports; an unusual port given by hand could be any.
             let matching = kinds.filter { !Set($0.ports).isDisjoint(with: open) }
             let owners = matching.isEmpty ? kinds : matching
+            if let single, let help = single.tokenHelp {
+                return Diagnosis(summary: "\(host) answers on \(list(open)), but WattBar couldn't read \(article(single.title)) "
+                    + "there. Is the token right and not expired? " + help)
+            }
             if owners.contains(where: { $0.kind == HuaweiSUN2000.kind }) {
                 return Diagnosis(summary: "\(host) accepts connections on \(list(open)), but sends no Modbus data. "
                     + "On a Huawei dongle, set Modbus TCP to Enable (unrestricted): in restricted mode it only "

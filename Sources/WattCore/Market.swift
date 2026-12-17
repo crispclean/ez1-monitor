@@ -208,13 +208,16 @@ public struct SpotPrices: Sendable {
         return price(at: start) != nil && price(at: end.addingTimeInterval(-60)) != nil
     }
 
-    /// Fetches what's missing: this month and the last week (for euros), today, and
-    /// tomorrow once it's published (around 13:00). Returns whether anything changed.
+    /// Fetches what's missing: this month and the last week (for euros), back to
+    /// `since` (this year's euros), today, and tomorrow once it's published (around
+    /// 13:00). Returns whether anything changed.
     @discardableResult
-    public mutating func update(now: Date = .now, calendar: Calendar = .current) async -> Bool {
+    public mutating func update(since: Date? = nil, now: Date = .now, calendar: Calendar = .current) async -> Bool {
         let today = calendar.startOfDay(for: now)
         let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: now))!
-        var day = min(monthStart, calendar.date(byAdding: .day, value: -7, to: today)!)
+        let yearAgo = calendar.date(byAdding: .day, value: -366, to: today)!
+        let earliest = since.map { max(calendar.startOfDay(for: $0), yearAgo) } ?? today
+        var day = min(monthStart, calendar.date(byAdding: .day, value: -7, to: today)!, earliest)
         while day <= today, hasDay(day, calendar: calendar) { day = calendar.date(byAdding: .day, value: 1, to: day)! }
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: today)!
         let wantTomorrow = calendar.component(.hour, from: now) >= 13 && !hasDay(tomorrow, calendar: calendar)
@@ -223,7 +226,7 @@ public struct SpotPrices: Sendable {
         guard let fetched = await Self.fetch(zone: zone, from: from, to: calendar.date(byAdding: .day, value: 2, to: today)!,
                                              calendar: calendar) else { return false }
         prices.merge(fetched) { $1 }
-        let oldest = Int(calendar.date(byAdding: .day, value: -62, to: today)!.timeIntervalSince1970)
+        let oldest = Int(min(calendar.date(byAdding: .day, value: -62, to: today)!, earliest).timeIntervalSince1970)
         prices = prices.filter { $0.key >= oldest }
         save()
         return !fetched.isEmpty
