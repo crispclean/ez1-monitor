@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.14.0 (2026-12-17)
+
+- Solar turned down at negative prices: with a dynamic export price (a market formula billed per quarter-hour), WattBar can limit the APsystems EZ1 to what the house uses while exporting costs money, and put back its own limit once the price turns positive. Settings → *Turn Solar Down When Export Costs Money*, off by default. A card in the panel shows the limit, the price and until when, with *Full Power* to stop it; notifications say when it starts and ends. The inverter goes back to full power before the Mac sleeps, when WattBar quits, and after a crash at the next start. Limits change by 50 W or more, at most once a minute (sooner when the house needs more).
+
 ## 2.13.0 (2026-12-17)
 
 - A welcome window on the first start (and while no device is added): it scans the network, lists what it finds, ticked, and adds them in one click. Then it offers to record history and to open WattBar at login. When nothing answers, it says what to switch on per brand, and offers to add by address.

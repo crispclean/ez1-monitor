@@ -14,7 +14,11 @@ import SwiftUI
         ? AnyView(WelcomeView(monitor: monitor, editor: editor, step: args.contains("--welcome-done") ? .finish : .find))
         : devices
         ? AnyView(DevicesView(monitor: monitor, editor: editor) {}.padding(16).frame(width: 340))
-        : AnyView(PopoverView(monitor: monitor, period: PopoverView.Period.allCases.first { args.contains("--\($0.rawValue)") } ?? .today))
+        : AnyView(PopoverView(monitor: monitor, curtailer: args.contains("--curtailed")
+                ? Curtailer(preview: ["ez1": 250], original: ["ez1": 800], price: -0.012,
+                            until: Calendar.current.startOfDay(for: .now).addingTimeInterval(16 * 3600))
+                : nil,
+              period: PopoverView.Period.allCases.first { args.contains("--\($0.rawValue)") } ?? .today))
     let view = content
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.colorScheme, dark ? .dark : .light)

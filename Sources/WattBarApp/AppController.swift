@@ -10,6 +10,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let monitor = Monitor()
     private let updater = Updater()
     private let alerts = Alerts()
+    private let curtailer = Curtailer()
     private var statusItem: NSStatusItem!
     private var panel: MenuPanel?
     private var devicesWindow: NSWindow?
@@ -27,7 +28,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.scheduleLabelUpdate() } }
-        monitor.onLive = { [alerts] live in alerts.check(live) }
+        monitor.onLive = { [alerts, curtailer, monitor] live in
+            alerts.check(live)
+            curtailer.check(live, prices: monitor.prices, market: monitor.market)
+        }
+        // Asleep, WattBar can't follow the price: back to full power first.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { [curtailer] _ in MainActor.assumeIsolated { _ = Task { await curtailer.restore(reason: "The Mac went to sleep.") } } }
         monitor.start()
         // `brew upgrade` unloads the logger; start it again if it recorded before.
         Task.detached { LoggerService.restoreIfRemoved() }
@@ -35,6 +43,18 @@ final class AppController: NSObject, NSApplicationDelegate {
         updater.start()
         // The first start, or nothing added yet: find the devices.
         if monitor.devices.isEmpty && monitor.configError == nil { showWelcome() }
+    }
+
+    /// An inverter WattBar turned down goes back to full power before it quits.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard curtailer.active else { return .terminateNow }
+        Task {
+            // A few seconds: each request gives up after 4. An inverter that doesn't
+            // answer is put back at the next start.
+            await curtailer.stop()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     // MARK: Label
@@ -105,7 +125,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func makePanel() -> MenuPanel {
-        let root = PopoverView(monitor: monitor, updater: updater, alerts: alerts)
+        let root = PopoverView(monitor: monitor, updater: updater, alerts: alerts, curtailer: curtailer)
             .clipShape(RoundedRectangle(cornerRadius: MenuPanel.cornerRadius, style: .continuous))
             .environment(\.openDevices, OpenDevicesAction { [weak self] scan in self?.showDevices(scan: scan) })
             .environment(\.openWelcome, OpenDevicesAction { [weak self] _ in self?.showWelcome() })

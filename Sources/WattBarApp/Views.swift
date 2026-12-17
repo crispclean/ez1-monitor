@@ -157,10 +157,12 @@ struct PopoverView: View {
     /// Nil in snapshots.
     let updater: Updater?
     let alerts: Alerts?
+    let curtailer: Curtailer?
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var period: Period
 
-    init(monitor: Monitor, updater: Updater? = nil, alerts: Alerts? = nil, period: Period = .today) {
+    init(monitor: Monitor, updater: Updater? = nil, alerts: Alerts? = nil, curtailer: Curtailer? = nil, period: Period = .today) {
+        self.curtailer = curtailer
         self.monitor = monitor
         self.updater = updater
         self.alerts = alerts
@@ -189,6 +191,7 @@ struct PopoverView: View {
                 chips.padding(.bottom, 4)
                 metricGrid
                 if let alarms = monitor.live?.alarms, !alarms.isEmpty { alarmCard(alarms) }
+                if let curtailer, curtailer.active { curtailCard(curtailer) }
                 historyCard
                 deviceTable
             }
@@ -855,6 +858,38 @@ struct PopoverView: View {
         }
     }
 
+    /// While an inverter is turned down because exporting costs money.
+    private func curtailCard(_ c: Curtailer) -> some View {
+        let watts = c.limits.values.reduce(0, +)
+        let time = { (d: Date) in d.formatted(date: .omitted, time: .shortened) }
+        var detail = c.price.map { "Exporting costs \(String(format: "%.1f", -$0 * 100)) c/kWh" } ?? "Exporting costs money"
+        if let until = c.until { detail += " until \(time(until))" }
+        detail += ". Back to \(c.original.values.reduce(0, +)) W after."
+        return Card(tint: solarColor) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Image(systemName: "sun.max.trianglebadge.exclamationmark")
+                        .font(.system(size: 20))
+                        .foregroundStyle(solarColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(watts > 0 ? "Solar turned down to \(watts) W" : "Solar turned down")
+                            .font(.callout.weight(.medium))
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Full Power") { Task { await c.fullPower() } }
+                        .controlSize(.small)
+                        .help("Back to full power until the export price turns positive")
+                }
+                if let problem = c.problem {
+                    Text(problem).font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
     /// A newer version, or the answer to "Check for Updates…".
     @ViewBuilder
     private var updateCard: some View {
@@ -981,6 +1016,17 @@ struct PopoverView: View {
                             }
                         }
                     }
+                }
+            }
+            if let curtailer, Curtailer.possible(monitor.devices) {
+                Divider()
+                Section("Negative Prices") {
+                    Toggle("Turn Solar Down When Export Costs Money",
+                           isOn: Binding(get: { curtailer.enabled }, set: { curtailer.enabled = $0 }))
+                        .disabled(!Curtail.applies(to: monitor.prices))
+                    Text(Curtail.applies(to: monitor.prices)
+                         ? "Only what the house uses, back to full at a positive price"
+                         : "Needs an export price that follows the market per quarter-hour")
                 }
             }
             Divider()
