@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.9.0 (2026-12-17)
+
+- WattBar tells you when there's a new version: a notification (once per version) and an *Update* bar in the panel. *Update* runs `brew upgrade` in Terminal and opens WattBar again; without Homebrew it opens the download page.
+- Settings → *Check for Updates…*, and *Check for Updates Automatically* (on; it asks GitHub a few times a day and sends nothing about you or your devices).
+
 ## 2.8.0 (2026-12-17)
 
 - The network scan finds Huawei SUN2000 inverters too, with their power meter and battery: after the web scan it asks the addresses that exist on the Modbus ports (502, 6607). The scan still takes about five seconds.

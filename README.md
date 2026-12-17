@@ -75,7 +75,7 @@ brew uninstall --cask wattbar           # remove the app and command, and stop t
 brew uninstall --cask --zap wattbar     # also remove your devices, settings and history
 ```
 
-After an update macOS may ask for approval again (step 3). Releases are tagged `vX.Y.Z`; see the [changelog](CHANGELOG.md). `wattbar version` shows what's installed.
+WattBar tells you when there's a new version: a notification, and an *Update* bar in the panel that runs `brew upgrade` in Terminal and opens WattBar again. After an update macOS may ask for approval again (step 3). Releases are tagged `vX.Y.Z`; see the [changelog](CHANGELOG.md). `wattbar version` shows what's installed.
 
 ### Build it yourself
 
@@ -166,6 +166,8 @@ Requests go through `/usr/bin/curl` rather than URLSession, because macOS Local 
 ## Security
 
 The EZ1 (port 8050) and the P1 Meter ([API docs](https://api-documentation.homewizard.com/)) have no authentication: anyone on your network can read them and switch the inverter off. Don't port-forward them; use a VPN to reach home. Huawei's Modbus-TCP has no authentication either, and also accepts commands, so the same applies.
+
+WattBar itself only talks to your devices, plus GitHub a few times a day to see if there's a new version (GitHub sees your IP address; nothing about you or your devices is sent). Switch that off under Settings → *Check for Updates Automatically*.
 
 ## Upgrading from ez1-monitor
 

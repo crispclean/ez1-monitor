@@ -153,11 +153,14 @@ extension EnvironmentValues {
 
 struct PopoverView: View {
     let monitor: Monitor
+    /// Nil in snapshots.
+    let updater: Updater?
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var showWeek: Bool
 
-    init(monitor: Monitor, showWeek: Bool = false) {
+    init(monitor: Monitor, updater: Updater? = nil, showWeek: Bool = false) {
         self.monitor = monitor
+        self.updater = updater
         _showWeek = State(initialValue: showWeek)
     }
     @AppStorage(MenuBarLayout.key) private var menuBarLayout = MenuBarLayout.horizontal
@@ -176,6 +179,7 @@ struct PopoverView: View {
                 historyCard
                 deviceTable
             }
+            updateCard
             footer
         }
         .padding(14)
@@ -687,6 +691,34 @@ struct PopoverView: View {
         }
     }
 
+    /// A newer version, or the answer to "Check for Updates…".
+    @ViewBuilder
+    private var updateCard: some View {
+        if let updater, let release = updater.available {
+            Card(tint: .blue) {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.blue)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("WattBar \(release.version) is available").font(.callout.weight(.medium))
+                        Link("What's new", destination: release.page).font(.caption)
+                    }
+                    Spacer()
+                    Button("Update") { updater.update() }
+                        .controlSize(.small)
+                        .help(Updates.homebrew == nil ? "Opens the download page" : "Runs brew upgrade in Terminal, then opens WattBar again")
+                }
+            }
+        } else if let updater, updater.upToDate {
+            Card {
+                Label("WattBar \(wattBarVersion) is the latest version.", systemImage: "checkmark.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var emptyState: some View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
@@ -749,6 +781,14 @@ struct PopoverView: View {
             }
             .pickerStyle(.inline)
             Divider()
+            if let updater {
+                Button(updater.checking ? "Checking for Updates…" : "Check for Updates…") {
+                    Task { await updater.check(manual: true) }
+                }
+                .disabled(updater.checking)
+                Toggle("Check for Updates Automatically", isOn: Binding(get: { updater.automatic }, set: { updater.automatic = $0 }))
+                Divider()
+            }
             Text("WattBar \(wattBarVersion)")
         } label: {
             settingsLabel

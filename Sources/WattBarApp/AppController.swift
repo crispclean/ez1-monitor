@@ -8,6 +8,7 @@ import WattCore
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate {
     private let monitor = Monitor()
+    private let updater = Updater()
     private var statusItem: NSStatusItem!
     private var panel: MenuPanel?
     private var devicesWindow: NSWindow?
@@ -27,6 +28,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         monitor.start()
         // `brew upgrade` unloads the logger; start it again if it recorded before.
         Task.detached { LoggerService.restoreIfRemoved() }
+        updater.onOpen = { [weak self] in if self?.panel?.isVisible != true { self?.show() } }
+        updater.start()
     }
 
     // MARK: Label
@@ -97,7 +100,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func makePanel() -> MenuPanel {
-        let root = PopoverView(monitor: monitor)
+        let root = PopoverView(monitor: monitor, updater: updater)
             .clipShape(RoundedRectangle(cornerRadius: MenuPanel.cornerRadius, style: .continuous))
             .environment(\.openDevices, OpenDevicesAction { [weak self] scan in self?.showDevices(scan: scan) })
         let host = NSHostingController(rootView: root)
