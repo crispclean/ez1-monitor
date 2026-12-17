@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.11.0 (2026-12-17)
+
+- Prices can follow the market: a formula from your contract's price list (market price × factor + addition in €/MWh, plus network costs and taxes in €/kWh), for import and export, in the Devices window or with `wattbar prices import market 1 12 0.15`.
+- Dynamic contracts are billed per quarter-hour: WattBar takes each quarter-hour's import and export from the meter's counters and its own market price. Monthly indexed contracts use the month's average.
+- Day-ahead market prices (Belpex in Belgium) come from Energy-Charts, free and without an account, and are kept in `~/.local/share/wattbar/market-BE.json`. Tomorrow's arrive around 13:00.
+- A Price card: the price now, today and tomorrow per quarter-hour, the cheapest two hours, and when exporting costs money. `wattbar prices` shows the same.
+- When nothing answers at an address that isn't on the Mac's network, WattBar says so: on a hotspot or a guest network, the devices at home can't be reached.
+
 ## 2.10.0 (2026-12-17)
 
 - Quarter-hour peak warning: a notification when this quarter-hour is heading for a new month peak (or above 2.5 kW, the capacity tariff's minimum), with how much you may still use until it ends. The Quarter-hour card shows the same forecast.

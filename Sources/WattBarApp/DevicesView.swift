@@ -23,9 +23,10 @@ final class DeviceEditor {
     var newHost = ""
     var newName = ""
     // Prices, as typed: "0,30" and "0.30" both work.
-    var importPrice = ""
-    var exportPrice = ""
+    var importRate = RateFields()
+    var exportRate = RateFields()
     var capacityPrice = ""
+    var billing = Billing.quarter
     private(set) var pricesMessage: (text: String, isError: Bool)?
 
     /// Called after every change, to refresh the menu bar.
@@ -35,40 +36,35 @@ final class DeviceEditor {
         config = Config.load()
         loggerInstalled = LoggerService.isInstalled
         let p = config.prices
-        importPrice = p.map { Self.text($0.importPrice) } ?? ""
-        exportPrice = p.map { Self.text($0.exportPrice) } ?? ""
-        capacityPrice = p?.capacityPrice.map(Self.text) ?? ""
-    }
-
-    private static func text(_ v: Double) -> String {
-        let s = String(format: "%.4f", v)
-        return s.replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)   // "53", not "53."
-    }
-
-    private static func number(_ s: String) -> Double? {
-        let t = s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-            .replacingOccurrences(of: "€", with: "")
-        return t.isEmpty ? nil : Double(t)
+        importRate = RateFields(p?.importRate)
+        exportRate = RateFields(p?.exportRate)
+        capacityPrice = p?.capacityPrice.map(RateFields.text) ?? ""
+        billing = p?.billing ?? .quarter
     }
 
     /// Saves the prices; all empty removes them (no euros shown).
     func savePrices() {
-        let fields = [importPrice, exportPrice, capacityPrice].map { $0.trimmingCharacters(in: .whitespaces) }
         var updated = config
-        if fields.allSatisfy(\.isEmpty) {
+        if importRate.isEmpty && exportRate.isEmpty && capacityPrice.trimmingCharacters(in: .whitespaces).isEmpty {
             updated.prices = nil
         } else {
-            guard let imp = Self.number(importPrice), let exp = Self.number(exportPrice) ?? (fields[1].isEmpty ? 0 : nil),
-                  fields[2].isEmpty || Self.number(capacityPrice) != nil else {
+            guard let imp = importRate.rate, let exp = exportRate.isEmpty ? .fixed(0) : exportRate.rate else {
                 pricesMessage = ("Enter prices as numbers, e.g. 0.30.", true)
                 return
             }
-            guard imp < 5, exp < 5 else {
-                pricesMessage = ("Prices are per kWh, in euros: 0.30, not 30.", true)
+            let capacity = RateFields.number(capacityPrice)
+            guard capacityPrice.trimmingCharacters(in: .whitespaces).isEmpty || capacity != nil else {
+                pricesMessage = ("Enter the capacity tariff as a number, e.g. 53.", true)
                 return
             }
-            updated.prices = Prices(importPrice: imp, exportPrice: exp, capacityPrice: Self.number(capacityPrice))
+            for rate in [imp, exp] {
+                if case .fixed(let v) = rate, v >= 5 {
+                    pricesMessage = ("Prices are per kWh, in euros: 0.30, not 30.", true)
+                    return
+                }
+            }
+            updated.prices = Prices(importRate: imp, exportRate: exp, capacityPrice: capacity,
+                                    billing: billing, zone: config.prices?.zone ?? "BE")
         }
         do {
             try save(updated)
@@ -457,16 +453,38 @@ struct DevicesView: View {
 
     private var pricesSection: some View {
         @Bindable var editor = editor
-        return VStack(alignment: .leading, spacing: 8) {
+        let market = editor.config.prices?.marketName ?? "Belpex"
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Prices, for euros").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
-                priceRow("Electricity from the grid", "0.30", "€/kWh", $editor.importPrice)
-                priceRow("Paid for export", "0.04", "€/kWh", $editor.exportPrice)
-                if editor.config.devices.contains(where: { Drivers.type(for: $0.kind)?.role == .grid }) {
-                    priceRow("Capacity tariff (optional)", "53", "€/kW a year", $editor.capacityPrice)
+            rateEditor("Electricity from the grid", example: "0.30", market: market, $editor.importRate)
+            rateEditor("Paid for export", example: "0.04", market: market, $editor.exportRate)
+            if editor.importRate.market || editor.exportRate.market {
+                HStack {
+                    Text("Market price").font(.callout)
+                    Spacer()
+                    Picker("Market price", selection: $editor.billing) {
+                        Text("Each quarter-hour").tag(Billing.quarter)
+                        Text("Monthly average").tag(Billing.month)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                Text(editor.billing == .quarter
+                     ? "A dynamic contract: each quarter-hour at its own \(market) price, fetched from Energy-Charts."
+                     : "A monthly indexed contract: the month's average \(market) price.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if editor.config.devices.contains(where: { Drivers.type(for: $0.kind)?.role == .grid }) {
+                HStack(spacing: 6) {
+                    Text("Capacity tariff (optional)").font(.callout)
+                    Spacer()
+                    priceField("53", $editor.capacityPrice)
+                    Text("€/kW a year").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Text("From your bill: the all-in price per kWh (energy, network costs and taxes). Leave empty for kWh only.")
+            Text("From your contract's price list, all in: energy, network costs and taxes. A formula follows the "
+                 + "market price, e.g. \(market) × 0.94 − 11.33 €/MWh for export. Leave empty for kWh only.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -480,16 +498,44 @@ struct DevicesView: View {
         }
     }
 
-    private func priceRow(_ label: String, _ example: String, _ unit: String, _ value: Binding<String>) -> some View {
-        GridRow {
-            Text(label).font(.callout)
-            TextField(example, text: value)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 70)
-                .multilineTextAlignment(.trailing)
-                .onSubmit { editor.savePrices() }
-            Text(unit).font(.caption).foregroundStyle(.secondary)
+    /// A fixed price, or a formula on the market price.
+    private func rateEditor(_ label: String, example: String, market: String, _ rate: Binding<RateFields>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(label).font(.callout)
+                Spacer()
+                Picker(label, selection: rate.market) {
+                    Text("Fixed").tag(false)
+                    Text("Formula").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+            HStack(spacing: 4) {
+                if rate.wrappedValue.market {
+                    Text("\(market) ×").font(.caption).foregroundStyle(.secondary)
+                    priceField("1", rate.factor, width: 44)
+                    Text("+").font(.caption).foregroundStyle(.secondary)
+                    priceField("0", rate.add, width: 52)
+                    Text("€/MWh +").font(.caption).foregroundStyle(.secondary)
+                    priceField("0", rate.extra, width: 52)
+                    Text("€/kWh").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Spacer()
+                    priceField(example, rate.fixed)
+                    Text("€/kWh").font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
+    }
+
+    private func priceField(_ example: String, _ value: Binding<String>, width: CGFloat = 70) -> some View {
+        TextField(example, text: value)
+            .textFieldStyle(.roundedBorder)
+            .frame(width: width)
+            .multilineTextAlignment(.trailing)
+            .onSubmit { editor.savePrices() }
     }
 
     // MARK: Logger
@@ -507,5 +553,52 @@ struct DevicesView: View {
                     .disabled(editor.config.devices.isEmpty)
             }
         }
+    }
+}
+
+/// One rate as typed in the Devices window.
+struct RateFields: Equatable {
+    var market = false
+    var fixed = ""
+    var factor = ""
+    var add = ""
+    var extra = ""
+
+    init() {}
+
+    init(_ rate: Rate?) {
+        switch rate {
+        case .fixed(let p): fixed = Self.text(p)
+        case .market(let f, let a, let e):
+            market = true
+            factor = Self.text(f)
+            add = a == 0 ? "" : Self.text(a)
+            extra = e == 0 ? "" : Self.text(e)
+        case nil: break
+        }
+    }
+
+    var isEmpty: Bool { market ? false : fixed.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Nil when a field isn't a number.
+    var rate: Rate? {
+        if !market { return Self.number(fixed).map { .fixed($0) } }
+        func value(_ s: String, _ empty: Double) -> Double? {
+            s.trimmingCharacters(in: .whitespaces).isEmpty ? empty : Self.number(s)
+        }
+        guard let f = value(factor, 1), let a = value(add, 0), let e = value(extra, 0) else { return nil }
+        return .market(factor: f, add: a, extra: e)
+    }
+
+    static func text(_ v: Double) -> String {
+        let s = String(format: "%.4f", v)
+        return s.replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)   // "53", not "53."
+    }
+
+    static func number(_ s: String) -> Double? {
+        let t = s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+            .replacingOccurrences(of: "€", with: "").replacingOccurrences(of: "−", with: "-")
+        return t.isEmpty ? nil : Double(t)
     }
 }

@@ -67,6 +67,13 @@ import Testing
         #expect(d.setup.isEmpty)
     }
 
+    @Test func addressOnAnotherNetwork() {
+        let d = Discovery.explain(host: "192.168.1.6", kinds: [HomeWizardP1.self], ports: [80: .silent],
+                                  present: false, otherNetwork: "172.20.10.0/28")
+        #expect(d.summary.contains("isn't on this Mac's network (172.20.10.0/28)"))
+        #expect(d.summary.contains("hotspot"))
+    }
+
     @Test func deviceThatIgnoresThePort() {
         let d = Discovery.explain(host: "192.168.1.50", kinds: [HomeWizardP1.self],
                                   ports: [80: .silent], present: true)

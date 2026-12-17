@@ -53,10 +53,10 @@ struct CLI {
             case "watch": try await watch(interval: try option("-i", &args) ?? 5)
             case "info": try await info(args.first)
             case "json": try await json()
-            case "history": try history(days: Int(try option("-d", &args) ?? 14))
+            case "history": try await history(days: Int(try option("-d", &args) ?? 14))
             case "day": try day(args.first)
             case "export": try export()
-            case "prices": try prices(args)
+            case "prices": try await prices(args)
             case "devices": try await devicesCommand(&args)
             case "control": try await control(args)
             case "log": try await log(interval: try option("-i", &args) ?? 60)
@@ -162,7 +162,8 @@ func status() async throws {
         if let s = day.selfSufficiency { parts.append("\(Format.percent(s)) self-sufficient") }
         print(pad("Today", 9) + "  " + parts.joined(separator: " · ")
               + (day.partial ? "  (incomplete: logging started today)" : ""))
-        if let m = Config.load().prices?.money(day) {
+        if let prices = Config.load().prices, let db = try? Database(readOnly: true),
+           let m = History(db).money(on: .now, prices: prices, market: await marketPrices(prices)) {
             print(pad("", 9) + "  \(Format.euros(m.cost)) energy cost · solar saved \(Format.euros(m.solarValue))")
         }
     }
@@ -234,8 +235,10 @@ func json() async throws {
 
 // MARK: - History
 
-func history(days count: Int) throws {
+func history(days count: Int) async throws {
     let history = History(try Database(readOnly: true))
+    let prices = Config.load().prices
+    let market = await marketPrices(prices)
     let days = history.days(max(1, count))
     guard !days.isEmpty else { throw DeviceError("no readings in the last \(count) days.") }
     let hasGrid = days.contains { $0.flows[.grid] != nil }
@@ -251,7 +254,6 @@ func history(days count: Int) throws {
         }
         print(pad("total", 12) + num(days.compactMap(\.solar).reduce(0, +), 8) + " kWh")
     } else {
-        let prices = Config.load().prices
         func euros(_ m: Money?) -> String {
             prices == nil ? "" : pad(m.map { Format.euros($0.cost) } ?? "—", 9, left: true)
                 + pad(m.map { Format.euros($0.solarValue) } ?? "—", 9, left: true)
@@ -264,16 +266,18 @@ func history(days count: Int) throws {
             let own = d.selfSufficiency.map { pad(Format.percent($0), 7, left: true) } ?? pad("—", 7, left: true)
             print(pad(label(d), 12) + num(d.solar, 8) + num(d.imported, 8) + num(d.exported, 8)
                   + (hasBattery ? num(d.flows[.battery]?.input, 8) + num(d.flows[.battery]?.output, 8) : "")
-                  + num(d.used, 8) + own + euros(prices?.money(d)) + (d.partial ? "  *" : ""))
+                  + num(d.used, 8) + own + euros(prices.flatMap { history.money(on: d.start, prices: $0, market: market) })
+                  + (d.partial ? "  *" : ""))
         }
         func total(_ f: (Summary) -> Double?) -> String { num(days.compactMap(f).reduce(0, +), 8) }
-        let money = days.compactMap { prices?.money($0) }
+        let money = days.compactMap { d in prices.flatMap { history.money(on: d.start, prices: $0, market: market) } }
         print(pad("total", 12) + total(\.solar) + total(\.imported) + total(\.exported)
               + (hasBattery ? total { $0.flows[.battery]?.input } + total { $0.flows[.battery]?.output } : "")
               + total(\.used) + (prices == nil ? "" : pad("", 7) + euros(money.isEmpty ? nil : money.dropFirst().reduce(money[0], +))))
         print("\nkWh. used = solar + import − export (± battery); own = share of use not from the grid.")
-        if prices != nil {
-            print("cost = import × price − export × price; saved = own power not bought, plus the export.")
+        if let prices {
+            print("cost = import × price − export × price; saved = own power not bought, plus the export."
+                  + (prices.usesMarket ? (prices.billing == .quarter ? " Per quarter-hour at its market price." : " At the month's average market price.") : ""))
         }
         if days.contains(where: \.partial) {
             print("* logging started during this day, so its grid totals are incomplete.")
@@ -331,39 +335,106 @@ func day(_ argument: String?) throws {
     }
 }
 
-/// `wattbar prices [IMPORT EXPORT [CAPACITY] | off]`
-func prices(_ args: [String]) throws {
+/// Market prices for the configured zone, brought up to date.
+func marketPrices(_ prices: Prices?) async -> SpotPrices? {
+    guard let prices, prices.usesMarket else { return nil }
+    var market = SpotPrices.load(zone: prices.zone)
+    await market.update()
+    return market
+}
+
+/// `wattbar prices …`: show or set the tariff.
+func prices(_ args: [String]) async throws {
     var config = Config.load()
     func number(_ s: String) throws -> Double {
-        guard let v = Double(s.replacingOccurrences(of: ",", with: ".")), v >= 0 else {
-            throw DeviceError("'\(s)' is not a price; use e.g. 0.30")
+        guard let v = Double(s.replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "−", with: "-")) else {
+            throw DeviceError("'\(s)' is not a number")
         }
         return v
     }
-    switch args.count {
-    case 0:
+    /// "0.30" or "market FACTOR [ADD €/MWh] [EXTRA €/kWh]"
+    func rate(_ args: ArraySlice<String>) throws -> Rate {
+        guard let first = args.first else { throw DeviceError("give a price, or: market FACTOR ADD EXTRA") }
+        if first == "market" {
+            let n = try args.dropFirst().map(number)
+            guard !n.isEmpty, n.count <= 3 else { throw DeviceError("usage: market FACTOR [ADD €/MWh] [EXTRA €/kWh]") }
+            return .market(factor: n[0], add: n.count > 1 ? n[1] : 0, extra: n.count > 2 ? n[2] : 0)
+        }
+        let p = try number(first)
+        guard p >= 0, p < 5 else { throw DeviceError("prices are in euros per kWh: 0.30, not 30") }
+        return .fixed(p)
+    }
+    var prices = config.prices ?? Prices(importPrice: 0, exportPrice: 0)
+
+    switch args.first {
+    case nil:
         guard let p = config.prices else {
-            print("No prices set: WattBar shows kWh only. Set them with")
-            print("  wattbar prices 0.30 0.04        # €/kWh from the grid, €/kWh paid for export")
-            print("  wattbar prices 0.30 0.04 53     # and the capacity tariff, € per kW a year")
+            print("""
+                No prices set: WattBar shows kWh only. For example:
+                  wattbar prices 0.30 0.04                       fixed €/kWh from and to the grid
+                  wattbar prices import market 1 12 0.15         Belpex × 1 + 12 €/MWh + €0.15/kWh
+                  wattbar prices export market 0.94 -11.33       Belpex × 0.94 − 11.33 €/MWh
+                  wattbar prices billing quarter|month           dynamic contract, or monthly average
+                  wattbar prices capacity 53                     capacity tariff, € per kW a year
+                """)
             return
         }
-        print("From the grid   \(Format.euros(p.importPrice)) per kWh")
-        print("Export          \(Format.euros(p.exportPrice)) per kWh")
-        if let c = p.capacityPrice { print("Capacity        \(Format.euros(c)) per kW a year") }
-    case 1 where args[0] == "off":
+        print(pad("From the grid", 16) + p.importRate.summary(market: p.marketName))
+        print(pad("Export", 16) + p.exportRate.summary(market: p.marketName))
+        if let c = p.capacityPrice { print(pad("Capacity", 16) + "\(Format.euros(c)) per kW a year") }
+        guard p.usesMarket else { return }
+        print(pad("Billing", 16) + (p.billing == .quarter ? "each quarter-hour's market price (dynamic)" : "the month's average market price"))
+        guard let market = await marketPrices(p), let spot = market.price(at: .now) else {
+            print("\nNo market prices: Energy-Charts can't be reached.")
+            return
+        }
+        let cal = Calendar.current
+        let monthStart = cal.date(from: cal.dateComponents([.year, .month], from: .now))!
+        func c(_ eur: Double?) -> String { eur.map { String(format: "%.1f c/kWh", $0 * 100) } ?? "—" }
+        print("\n\(p.marketName) now     " + String(format: "%.2f €/MWh", spot)
+              + " · from the grid \(c(p.importRate.price(spot: spot))) · export \(c(p.exportRate.price(spot: spot)))")
+        if let avg = market.average(from: monthStart, to: .now.addingTimeInterval(900)) {
+            print("Month average   " + String(format: "%.2f €/MWh", avg)
+                  + " · from the grid \(c(p.importRate.price(spot: avg))) · export \(c(p.exportRate.price(spot: avg)))")
+        }
+        let time = { (d: Date) in d.formatted(date: .omitted, time: .shortened) }
+        if p.billing == .quarter, let w = market.cheapest(rate: p.importRate) {
+            let day = cal.isDateInToday(w.start) ? "" : " tomorrow"
+            print("Cheapest 2 h    \(time(w.start))–\(time(w.end))\(day), \(c(w.price)) on average")
+        }
+        if p.billing == .quarter, let n = market.negative(rate: p.exportRate) {
+            print("Export costs money \(time(n.start))–\(time(n.end)) (\(c(n.price)))")
+        }
+        return
+    case "off":
         config.prices = nil
         try config.save()
         print("Prices removed: kWh only.")
-    case 2, 3:
-        let p = Prices(importPrice: try number(args[0]), exportPrice: try number(args[1]),
-                       capacityPrice: args.count == 3 ? try number(args[2]) : nil)
-        guard p.importPrice < 5, p.exportPrice < 5 else { throw DeviceError("prices are in euros per kWh: 0.30, not 30") }
-        config.prices = p
-        try config.save()
-        print("Saved. `wattbar` and `wattbar history` now show euros.")
+        return
+    case "import": prices.importRate = try rate(args.dropFirst())
+    case "export": prices.exportRate = try rate(args.dropFirst())
+    case "capacity":
+        prices.capacityPrice = args.count > 1 && args[1] != "off" ? try number(args[1]) : nil
+    case "billing":
+        guard args.count > 1, let b = Billing(rawValue: args[1]) else { throw DeviceError("usage: wattbar prices billing quarter|month") }
+        prices.billing = b
+    case "zone":
+        guard args.count > 1 else { throw DeviceError("usage: wattbar prices zone BE|NL|DE-LU|FR …") }
+        prices.zone = args[1]
     default:
-        throw DeviceError("usage: wattbar prices IMPORT EXPORT [CAPACITY], or wattbar prices off")
+        guard args.count == 2 || args.count == 3 else {
+            throw DeviceError("usage: wattbar prices IMPORT EXPORT [CAPACITY], wattbar prices import|export …, or wattbar prices off")
+        }
+        prices.importRate = try rate(args[0...0])
+        prices.exportRate = try rate(args[1...1])
+        prices.capacityPrice = args.count == 3 ? try number(args[2]) : nil
+    }
+    config.prices = prices
+    try config.save()
+    print("Saved: from the grid \(prices.importRate.summary(market: prices.marketName)), "
+          + "export \(prices.exportRate.summary(market: prices.marketName)).")
+    if prices.usesMarket, await marketPrices(prices)?.price(at: .now) == nil {
+        print("Market prices can't be fetched right now (Energy-Charts); euros show once they are.")
     }
 }
 

@@ -7,6 +7,7 @@ private let solarColor = Color.orange
 private let houseColor = Color.blue
 private let batteryColor = Color.green
 private let gridColor = Color.gray
+private let priceColor = Color.purple
 private let panelBackground = Color(red: 0.10, green: 0.10, blue: 0.11)
 
 // MARK: - Menu bar label
@@ -285,6 +286,8 @@ struct PopoverView: View {
         case bar(Double, Color)
         /// Parts of a whole, side by side: what supplies the house.
         case split([(Double, Color)])
+        /// Price per quarter-hour (€/kWh) through today and tomorrow, now marked.
+        case prices([(time: Date, price: Double)])
     }
 
     private struct Metric {
@@ -326,6 +329,7 @@ struct PopoverView: View {
         if let demand = monitor.live?.demand {
             cards.append(demandCard(demand))
         }
+        if let price = priceCard { cards.append(price) }
         if monitor.has(.battery) {
             let p = monitor.power(.battery)
             let soc = monitor.live?.stateOfCharge
@@ -362,6 +366,64 @@ struct PopoverView: View {
                       value: "\(Int(d.average.rounded()))", unit: "W avg",
                       visual: .bar(fraction, color),
                       footer: fraction > 0.8 || heading ? Text(footer).foregroundStyle(color) : Text(footer))
+    }
+
+    /// The market price now, by the tariff's formula, with the cheapest time to use power.
+    private var priceCard: Metric? {
+        guard let prices = monitor.prices, prices.usesMarket, let market = monitor.market,
+              let spot = market.price(at: .now) else { return nil }
+        // The rate that follows the market: usually import; export-only formulas too.
+        let importing = prices.importRate.usesMarket
+        let rate = importing ? prices.importRate : prices.exportRate
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        let points = market.points(from: today, to: today.addingTimeInterval(2 * 86_400))
+            .compactMap { p in rate.price(spot: p.price).map { (time: p.time, price: $0) } }
+        func cents(_ eur: Double) -> String { String(format: "%.1f", eur * 100) }
+        let time = { (d: Date) in d.formatted(date: .omitted, time: .shortened) }
+
+        var footer = Text("")
+        var badge: String?
+        var value = rate.price(spot: spot) ?? 0
+        if prices.billing == .month {
+            let monthStart = cal.date(from: cal.dateComponents([.year, .month], from: .now))!
+            if let avg = market.average(from: monthStart, to: .now.addingTimeInterval(900)).flatMap({ rate.price(spot: $0) }) {
+                value = avg
+                badge = "Month avg"
+                footer = Text("Now \(cents(rate.price(spot: spot) ?? 0)) c · billed at the month's average")
+            }
+        } else if let n = market.negative(rate: prices.exportRate) {
+            footer = Text("Export costs money \(time(n.start))–\(time(n.end))").foregroundStyle(.red)
+        } else if importing, let w = market.cheapest(rate: rate) {
+            let day = cal.isDateInToday(w.start) ? "" : " tomorrow"
+            footer = Text("Cheapest \(time(w.start))–\(time(w.end))\(day) · \(cents(w.price)) c")
+        }
+        if badge == nil, points.contains(where: { !cal.isDateInToday($0.time) }) { badge = "+ tomorrow" }
+        return Metric(title: importing ? "Price" : "Export price", icon: "eurosign.circle", color: priceColor,
+                      badge: badge, value: cents(value), unit: "c/kWh", visual: .prices(points), footer: footer)
+    }
+
+    @ViewBuilder
+    private func priceChart(_ points: [(time: Date, price: Double)]) -> some View {
+        if points.count < 2 {
+            VStack { Spacer(); Rectangle().fill(priceColor.opacity(0.4)).frame(height: 1) }
+        } else {
+            let now = Peak.start(of: .now)
+            let prices = points.map(\.price)
+            let (lo, hi) = (min(prices.min()!, 0 < prices.min()! ? prices.min()! : 0), prices.max()!)
+            let floor = lo - max(hi - lo, 0.01) * 0.25   // low prices still show as a sliver
+            Chart(points, id: \.time) { p in
+                RectangleMark(xStart: .value("From", p.time), xEnd: .value("To", p.time.addingTimeInterval(840)),
+                              yStart: .value("Base", floor), yEnd: .value("Price", p.price))
+                    .foregroundStyle(p.price < 0 ? Color.red
+                                     : p.time == now ? priceColor : priceColor.opacity(p.time < now ? 0.3 : 0.6))
+            }
+            .chartXScale(domain: (points.first!.time)...(points.last!.time.addingTimeInterval(900)))
+            .chartYScale(domain: floor...hi)
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+            .chartLegend(.hidden)
+        }
     }
 
     /// Where the house's power comes from right now: own solar, the grid, the battery.
@@ -428,6 +490,7 @@ struct PopoverView: View {
                     case .spark(let series, let color): sparkline(series, color)
                     case .bar(let fraction, let color): ProgressBar(fraction: fraction, color: color)
                     case .split(let parts): SplitBar(parts: parts)
+                    case .prices(let points): priceChart(points)
                     }
                 }
                 .frame(height: 24)
@@ -497,12 +560,7 @@ struct PopoverView: View {
     }
 
     /// Euros for what the chart shows, once prices are entered.
-    private var periodMoney: Money? {
-        guard let prices = monitor.prices else { return nil }
-        let summaries = showWeek ? monitor.days : [monitor.today].compactMap { $0 }
-        let money = summaries.compactMap(prices.money)
-        return money.isEmpty ? nil : money.dropFirst().reduce(money[0], +)
-    }
+    private var periodMoney: Money? { showWeek ? monitor.weekMoney : monitor.todayMoney }
 
     private func moneyLine(_ m: Money) -> some View {
         HStack(spacing: 4) {

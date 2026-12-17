@@ -18,7 +18,7 @@ The Huawei kinds are new and not yet tested on a real installation. The scan, an
 
 With a grid meter you also see house consumption, how much your own panels cover, and, in Belgium, the quarter-hour average and monthly peak behind the capacity tariff.
 
-- **Euros:** enter your prices (Devices window, or `wattbar prices 0.30 0.04 53`) and WattBar shows what your energy cost and what your solar saved, per day and week, and what this month's peak costs in capacity tariff.
+- **Euros:** enter your prices (Devices window, or `wattbar prices`) and WattBar shows what your energy cost and what your solar saved, per day and week, and what this month's peak costs in capacity tariff. Prices are fixed, or a formula on the market price from your contract's price list (in Belgium: Belpex × factor + addition, plus network costs and taxes), billed per quarter-hour (dynamic contract) or at the month's average. Market prices come from [Energy-Charts](https://energy-charts.info) (Fraunhofer ISE); the panel then shows the price now, today and tomorrow, the cheapest two hours, and when exporting costs money.
 - **Notifications** (Settings → Notifications): before a quarter-hour sets a new month peak, with how much you may still use until the quarter ends; and when solar power has gone to the grid for 10 minutes, a good moment for the dishwasher or the water heater.
 
 ## Install
@@ -117,7 +117,10 @@ Today      0.66 kWh solar · 2.10 kWh imported · 0.05 kWh exported · 23 % self
 | `wattbar history [-d 14]` | Per day: solar, import, export, use, self-sufficiency (kWh) |
 | `wattbar day [YYYY-MM-DD]` | Hour by hour |
 | `wattbar export` / `json` | All readings as CSV / live readings as JSON |
-| `wattbar prices [IMPORT EXPORT [CAPACITY] \| off]` | Your tariff (€/kWh, € per kW a year), for euros next to kWh |
+| `wattbar prices` | Your tariff, the market price now and the cheapest two hours |
+| `wattbar prices IMPORT EXPORT [CAPACITY]` | Fixed prices (€/kWh, capacity in € per kW a year) |
+| `wattbar prices import\|export market FACTOR [ADD] [EXTRA]` | A formula: market × FACTOR + ADD €/MWh + EXTRA €/kWh |
+| `wattbar prices billing quarter\|month` / `capacity N` / `off` | Dynamic or monthly average; capacity tariff; kWh only |
 | `wattbar info [DEVICE]` | Firmware, Wi-Fi and other device facts |
 | `wattbar devices [scan\|kinds]` | List devices, find them on the network, list supported kinds |
 | `wattbar devices add HOST` | Add what answers at an address (a Huawei inverter with its meter and battery) |
@@ -172,7 +175,7 @@ Requests go through `/usr/bin/curl` rather than URLSession, because macOS Local 
 
 The EZ1 (port 8050) and the P1 Meter ([API docs](https://api-documentation.homewizard.com/)) have no authentication: anyone on your network can read them and switch the inverter off. Don't port-forward them; use a VPN to reach home. Huawei's Modbus-TCP has no authentication either, and also accepts commands, so the same applies.
 
-WattBar itself only talks to your devices, plus GitHub a few times a day to see if there's a new version (GitHub sees your IP address; nothing about you or your devices is sent). Switch that off under Settings → *Check for Updates Automatically*.
+WattBar itself only talks to your devices, plus Energy-Charts for market prices when your tariff follows them, and GitHub a few times a day to see if there's a new version (GitHub sees your IP address; nothing about you or your devices is sent). Switch that off under Settings → *Check for Updates Automatically*.
 
 ## Upgrading from ez1-monitor
 

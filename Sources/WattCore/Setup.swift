@@ -171,7 +171,11 @@ extension Discovery {
             for port in ports { group.addTask { (port, await Ports.check(name, port: port)) } }
             return await group.reduce(into: [Int: PortState]()) { $0[$1.0] = $1.1 }
         }
-        return explain(host: name, kinds: kinds, ports: states, present: Ports.neighbours().contains(name))
+        // An address outside the Mac's network: on a hotspot, a guest network, another Wi-Fi.
+        let network = localNetwork()
+        let elsewhere = network.flatMap { $0.hosts.contains(name) || !name.allSatisfy({ $0.isNumber || $0 == "." }) ? nil : $0.label }
+        return explain(host: name, kinds: kinds, ports: states, present: Ports.neighbours().contains(name),
+                       otherNetwork: elsewhere)
     }
 
     /// One kind per way of switching it on: Huawei's meter and battery go through the inverter.
@@ -184,7 +188,8 @@ extension Discovery {
     static func article(_ title: String) -> String { ("AEIOU".contains(title.prefix(1)) ? "an " : "a ") + title }
 
     /// The message, from how each port answered and whether the address exists at all.
-    static func explain(host: String, kinds: [any Driver.Type], ports: [Int: PortState], present: Bool) -> Diagnosis {
+    static func explain(host: String, kinds: [any Driver.Type], ports: [Int: PortState], present: Bool,
+                        otherNetwork: String? = nil) -> Diagnosis {
         func list(_ ps: [Int]) -> String {
             (ps.count == 1 ? "port " : "ports ") + ps.map { String($0) }.joined(separator: " and ")
         }
@@ -214,6 +219,10 @@ extension Discovery {
                 : "There is a device at \(host), but it refuses connections on \(list(refused)): "
                     + "local access is switched off, or it's another device."
             return Diagnosis(summary: summary, setup: kinds.map { Diagnosis.Setup(title: $0.title, steps: $0.setup) })
+        }
+        if let otherNetwork {
+            return Diagnosis(summary: "Nothing answers at \(host), and it isn't on this Mac's network (\(otherNetwork)). "
+                + "Is the Mac on another Wi-Fi, a phone's hotspot or a guest network? Connect it to the network the device is on.")
         }
         let solar = kinds.contains { $0.role == .solar }
         return Diagnosis(summary: "Nothing answers at \(host). Check the IP address in your router's list of devices, "

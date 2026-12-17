@@ -80,57 +80,6 @@ public struct SurplusWatch: Sendable {
     }
 }
 
-// MARK: - Money
-
-/// Your tariff, in config.json: `"prices": { "import": 0.30, "export": 0.04, "capacity": 53 }`.
-public struct Prices: Codable, Sendable, Equatable {
-    /// What a kWh from the grid costs, all in (energy, network, taxes), €/kWh.
-    public var importPrice: Double
-    /// What your supplier pays for a kWh you send to the grid, €/kWh.
-    public var exportPrice: Double
-    /// Capacity tariff, € per kW of month peak per year (Flanders), if you pay one.
-    public var capacityPrice: Double?
-
-    enum CodingKeys: String, CodingKey {
-        case importPrice = "import", exportPrice = "export", capacityPrice = "capacity"
-    }
-
-    public init(importPrice: Double, exportPrice: Double, capacityPrice: Double? = nil) {
-        self.importPrice = importPrice
-        self.exportPrice = exportPrice
-        self.capacityPrice = capacityPrice
-    }
-
-    /// Euros for a period's energy, or nil without a grid meter.
-    public func money(_ s: Summary) -> Money? {
-        guard let imported = s.imported, let exported = s.exported else { return nil }
-        let earned = exported * exportPrice
-        return Money(cost: imported * importPrice - earned, earned: earned,
-                     saved: (s.fromOwn ?? 0) * importPrice)
-    }
-
-    /// The capacity tariff for one month at this month peak (watts), at least 2.5 kW.
-    public func capacityCost(monthPeak: Double?) -> Double? {
-        capacityPrice.map { max(monthPeak ?? 0, Peak.minimum) / 1000 * $0 / 12 }
-    }
-}
-
-public struct Money: Sendable, Equatable {
-    /// What the energy from the grid cost, minus what the export earned.
-    public var cost: Double
-    /// What the export earned.
-    public var earned: Double
-    /// What own power (panels, battery) saved by not buying it.
-    public var saved: Double
-
-    /// What the panels were worth: energy not bought plus energy sold.
-    public var solarValue: Double { saved + earned }
-
-    public static func + (a: Money, b: Money) -> Money {
-        Money(cost: a.cost + b.cost, earned: a.earned + b.earned, saved: a.saved + b.saved)
-    }
-}
-
 extension Format {
     /// "€0.57", "−€0.12".
     public static func euros(_ v: Double) -> String {

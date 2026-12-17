@@ -9,6 +9,11 @@ final class Monitor {
     private(set) var configError: String?
     /// Your tariff, for euros; nil until entered.
     private(set) var prices: Prices?
+    /// Market prices, when the tariff follows them.
+    private(set) var market: SpotPrices?
+    private(set) var todayMoney: Money?
+    private(set) var weekMoney: Money?
+    @ObservationIgnored private var marketChecked = Date.distantPast
     /// Each new set of live readings, for the notifications.
     @ObservationIgnored var onLive: (Live) -> Void = { _ in }
     private(set) var live: Live?
@@ -104,17 +109,49 @@ final class Monitor {
     }
 
     private func refreshHistory() async {
+        await refreshMarket()
         struct Snapshot: Sendable {
             var days: [Summary] = []
             var curve: [PowerPoint] = []
+            var todayMoney: Money?
+            var weekMoney: Money?
         }
+        let (prices, market) = (self.prices, self.market)
         let snapshot = await Task.detached { () -> Snapshot in
             guard let db = try? Database(readOnly: true) else { return Snapshot() }
             let history = History(db)
-            return Snapshot(days: history.days(7), curve: history.curve(of: .now))
+            let days = history.days(7)
+            var snapshot = Snapshot(days: days, curve: history.curve(of: .now))
+            if let prices {
+                // Per quarter-hour with a dynamic tariff: the expensive part, done here.
+                let money = days.compactMap { history.money(on: $0.start, prices: prices, market: market) }
+                snapshot.weekMoney = money.isEmpty ? nil : money.reduce(.zero, +)
+                if let last = days.last, Calendar.current.isDateInToday(last.start) {
+                    snapshot.todayMoney = history.money(on: last.start, prices: prices, market: market)
+                }
+            }
+            return snapshot
         }.value
         days = snapshot.days
         curve = snapshot.curve
         today = days.last.flatMap { Calendar.current.isDateInToday($0.start) ? $0 : nil }
+        todayMoney = snapshot.todayMoney
+        weekMoney = snapshot.weekMoney
+    }
+
+    /// Market prices from the cache, fetched again at most every 15 minutes when
+    /// something is missing (tomorrow's come around 13:00).
+    private func refreshMarket() async {
+        guard let prices, prices.usesMarket else {
+            market = nil
+            return
+        }
+        if market?.zone != prices.zone {
+            market = SpotPrices.load(zone: prices.zone)
+            marketChecked = .distantPast
+        }
+        guard var updated = market, Date.now.timeIntervalSince(marketChecked) > 900 else { return }
+        marketChecked = .now
+        if await updated.update() { market = updated }
     }
 }
