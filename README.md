@@ -1,34 +1,36 @@
 # WattBar
 
-Your home's solar production, grid import and export, and consumption in your Mac's menu bar, read straight from the devices on your network. No cloud, no account. Comes with `wattbar`, a command-line tool with history and a background logger.
+Solar, grid and battery power in your Mac's menu bar, read straight from the devices on your network. No cloud, no account.
 
 <img src="docs/panel.png" width="372" alt="WattBar menu bar panel">
 
-WattBar thinks in **roles**, not brands: *solar*, *grid* and *battery*. Each device has a small driver for its local API, so everything else works the same whatever hardware you have.
+## Features
 
-| Device | Kind | Role | Needs |
-|---|---|---|---|
-| APsystems EZ1 microinverter | `apsystems-ez1` | solar | *Local Mode* on in the AP EasyPower app (Settings → Local Mode → Continuous) |
-| HomeWizard P1 Meter | `homewizard-p1` | grid | *Local API* on in the HomeWizard Energy app (Settings → Meters → your meter) |
-| Huawei SUN2000 inverter | `huawei-sun2000` | solar | *Modbus-TCP* on for the SDongle, in the FusionSolar app with the installer login (Device commissioning → Settings → Communication configuration → Dongle parameter settings → Modbus-TCP: Enable (unrestricted)) |
-| Huawei power meter, on a SUN2000 | `huawei-meter` | grid | As the SUN2000; add it with the inverter's IP address |
-| Huawei LUNA2000 battery, on a SUN2000 | `huawei-luna2000` | battery | As the SUN2000; add it with the inverter's IP address |
-| Fronius inverter (Symo, Primo, GEN24, Tauro …) | `fronius` | solar | *Solar API* on in the inverter's web interface (Communication → Solar API); on by default with a Datamanager |
-| Fronius Smart Meter, on a Fronius inverter | `fronius-meter` | grid | As the inverter; add it with the inverter's IP address. It must sit at the grid connection |
-| Fronius battery, on a hybrid inverter (GEN24, Symo Hybrid) | `fronius-battery` | battery | As the inverter; add it with the inverter's IP address |
-| SMA inverter (Sunny Boy, Sunny Tripower …) | `sma-inverter` | solar | *Modbus TCP server* on in the inverter's web interface (Device parameters → External communication → Modbus) |
-| Shelly Pro 3EM, 3EM-63, Pro EM, EM Gen3, EM, 3EM | `shelly-em` | grid | Nothing; clamps on the grid cables, and no password on the Shelly |
-| Enphase IQ Gateway (Envoy) | `enphase-envoy` | solar | With firmware 7 or later, a token from [entrez.enphaseenergy.com](https://entrez.enphaseenergy.com) (your Enlighten login), pasted in once |
-| Enphase consumption CTs, on an IQ Gateway | `enphase-meter` | grid | As the gateway, with consumption CTs installed |
+- **Live:** solar production, grid import and export, battery and house use, every 10 seconds.
+- **History:** today, 7 days, month and year, each compared with the period before.
+- **Euros:** what your energy cost and what solar saved, at fixed prices or a dynamic contract's market price.
+- **Market prices:** now, today and tomorrow, with the cheapest hours and when exporting costs money.
+- **Capacity tariff:** the quarter-hour average and month peak, with a warning before a new peak.
+- **Surplus:** a notification when solar power goes to the grid, a good moment for the dishwasher.
+- **Negative prices:** turns the EZ1 down to what the house uses while exporting costs money.
+- **Easy setup:** finds your devices on the network, and says why one doesn't answer.
+- **Copy Diagnostics:** a report to send to whoever helps you.
+- **`wattbar` command:** all of it in the terminal, plus the background logger that records history.
+- **Updates:** tells you about a new version and installs it with Homebrew.
 
-The Huawei, Fronius, SMA, Shelly and Enphase kinds are new and not yet tested on a real installation: they follow each maker's API documentation. The scan, and adding by IP address, find an inverter and add its power meter and battery with it (on a Huawei inverter's own Wi-Fi, use `192.168.1.50:6607`). An Enphase gateway asks for its token when you add it; the token stays in your config file, readable only by you. A Shelly Pro 3EM adds up its three phases' counters, where a Belgian digital meter nets them, so its import and export can come out a little higher than your bill's.
+## Supported devices
 
-With a grid meter you also see house consumption, how much your own panels cover, and, in Belgium, the quarter-hour average and monthly peak behind the capacity tariff.
+| Device | Role | Switch on |
+|---|---|---|
+| APsystems EZ1 | solar | *Local Mode* in the AP EasyPower app |
+| HomeWizard P1 Meter | grid | *Local API* in the HomeWizard Energy app |
+| Huawei SUN2000, with its power meter and LUNA2000 battery | solar, grid, battery | *Modbus-TCP* for the SDongle (FusionSolar app, installer login) |
+| Fronius inverter, with its Smart Meter and battery | solar, grid, battery | *Solar API* in the inverter's web interface |
+| SMA inverter | solar | *Modbus TCP server* in the inverter's web interface |
+| Shelly Pro 3EM, 3EM-63, Pro EM, EM Gen3, EM, 3EM | grid | Nothing |
+| Enphase IQ Gateway, with consumption CTs | solar, grid | A token from [entrez.enphaseenergy.com](https://entrez.enphaseenergy.com) (firmware 7 and later) |
 
-- **History:** today hour by hour, the last 7 days, this month by day and this year by month, each compared with the same stretch a period earlier (the week before, last month to the same day, last year to the same date) once that was recorded.
-- **Euros:** enter your prices (Devices window, or `wattbar prices`) and WattBar shows what your energy cost and what your solar saved, per day, week, month and year, and what this month's peak costs in capacity tariff. Prices are fixed, or a formula on the market price from your contract's price list (in Belgium: Belpex × factor + addition, plus network costs and taxes), billed per quarter-hour (dynamic contract) or at the month's average. Market prices come from [Energy-Charts](https://energy-charts.info) (Fraunhofer ISE); the panel then shows the price now, today and tomorrow, the cheapest two hours, and when exporting costs money.
-- **Notifications** (Settings → Notifications): before a quarter-hour sets a new month peak, with how much you may still use until the quarter ends; and when solar power has gone to the grid for 10 minutes, a good moment for the dishwasher or the water heater.
-- **Solar turned down at negative prices** (Settings → *Turn Solar Down When Export Costs Money*, off by default): with a dynamic contract whose export price follows the market per quarter-hour, that price goes below zero on sunny, windy afternoons, and every kWh sent to the grid costs money. WattBar then limits the APsystems EZ1 to what the house uses (plus 50 W: importing costs the full price with network costs and taxes, a little export at a negative price far less), follows the house every minute, and puts back the limit the inverter had once the price turns positive. A card in the panel shows it, with *Full Power* to stop it until the price turns positive, and a notification says when it starts and ends. Needs a grid meter, and WattBar running: before the Mac sleeps and when WattBar quits it goes back to full power, and after a crash at the next start. With a monthly indexed contract or a fixed export price, one quarter-hour's price doesn't change your bill, so the setting is off.
+Only the EZ1 and P1 are tested on real devices; the others follow their makers' API documentation. When a device doesn't answer, WattBar shows the steps to switch it on. `wattbar devices kinds` lists the names to use in the terminal.
 
 ## Install
 
