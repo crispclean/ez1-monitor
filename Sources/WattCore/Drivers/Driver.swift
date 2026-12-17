@@ -10,6 +10,10 @@ public protocol Driver: Sendable {
     static var role: Role { get }
     /// What to check when the device can't be reached.
     static var hint: String { get }
+    /// How to switch on the local access WattBar uses, step by step.
+    static var setup: String { get }
+    /// The TCP ports it answers on, to tell why it doesn't.
+    static var ports: [Int] { get }
 
     /// How to recognise this device when scanning the network, if possible.
     static var probe: Probe? { get }
@@ -22,6 +26,7 @@ public protocol Driver: Sendable {
 
 public extension Driver {
     static var probe: Probe? { nil }
+    static var ports: [Int] { probe.map { [$0.port] } ?? [] }
     func info() async throws -> [Detail] { [] }
 }
 

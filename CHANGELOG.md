@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.0 (2026-12-17)
+
+- The network scan finds Huawei SUN2000 inverters too, with their power meter and battery: after the web scan it asks the addresses that exist on the Modbus ports (502, 6607). The scan still takes about five seconds.
+- Add by IP address without choosing a type: *Detect automatically* in the Devices window, `wattbar devices add 192.168.1.50` in the terminal. A Huawei inverter comes with its meter and battery. *Add all* adds everything a scan found.
+- When a device doesn't answer, WattBar says why: nothing at that address, a device that refuses the connection (local access off), or a Huawei dongle in restricted mode. Then it shows that brand's steps to switch local access on. `wattbar devices check 192.168.1.50` does the same, to send to whoever helps you.
+
 ## 2.7.0 (2026-12-17)
 
 - The panel opens flush under the menu bar, with rounded corners: it's now WattBar's own panel instead of SwiftUI's menu bar window, which left a gap. Escape or a click elsewhere closes it.

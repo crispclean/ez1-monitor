@@ -14,7 +14,7 @@ WattBar thinks in **roles**, not brands: *solar*, *grid* and *battery*. Each dev
 | Huawei power meter, on a SUN2000 | `huawei-meter` | grid | As the SUN2000; add it with the inverter's IP address |
 | Huawei LUNA2000 battery, on a SUN2000 | `huawei-luna2000` | battery | As the SUN2000; add it with the inverter's IP address |
 
-The Huawei kinds are new and not yet tested on a real installation, and the network scan doesn't find them yet: add them by IP address, e.g. `wattbar devices add huawei-sun2000 192.168.1.50` (or `192.168.1.50:6607` on the inverter's own Wi-Fi), then `huawei-meter` and `huawei-luna2000` with the same address.
+The Huawei kinds are new and not yet tested on a real installation. The scan, and adding by IP address, find the inverter and add its power meter and battery with it (on the inverter's own Wi-Fi, use `192.168.1.50:6607`).
 
 With a grid meter you also see house consumption, how much your own panels cover, and, in Belgium, the quarter-hour average and monthly peak behind the capacity tariff.
 
@@ -48,15 +48,17 @@ That one approval also covers the `wattbar` command.
 
 ### 4. Add your devices
 
-Click WattBar in the menu bar and choose **Add devices…**. WattBar scans your network and lists the supported devices it finds; click **Add** next to each. A device it doesn't find can be added by its IP address under *Add by IP address*. WattBar checks the connection before saving, and tells you what to look at if a device doesn't answer.
+Click WattBar in the menu bar and choose **Add devices…**. WattBar scans your network and lists the supported devices it finds; click **Add** next to each, or **Add all**. A device it doesn't find can be added by its IP address under *Add by IP address*: WattBar works out what it is. If nothing answers, it says why (no device at that address, local access switched off, or Huawei's restricted mode) and shows the steps to switch local access on for that brand.
 
 Or in the terminal:
 
 ```sh
-wattbar devices scan                              # find supported devices
-wattbar devices add apsystems-ez1 192.168.1.194   # add one: kind and IP address
-wattbar devices add homewizard-p1 192.168.1.6
+wattbar devices scan                  # find supported devices
+wattbar devices add 192.168.1.194     # add what answers at an address
+wattbar devices check 192.168.1.50    # what's there, or why nothing answers
 ```
+
+The type can also be given: `wattbar devices add homewizard-p1 192.168.1.6`.
 
 ### 5. Start recording, and open at login
 
@@ -89,7 +91,7 @@ This builds and installs `~/Applications/WattBar.app` and `~/.local/bin/wattbar`
 
 ### Troubleshooting
 
-- **A device isn't found or shows offline:** check that its local API is on, and that it's on the same network as your Mac (a guest network keeps them apart). The scan covers your Mac's own subnet; add a device elsewhere by its IP address. An inverter switches off at night, so it's offline after sunset.
+- **A device isn't found or shows offline:** `wattbar devices check IP-ADDRESS` tells why (send its output when asking someone for help). Check that its local API is on, and that it's on the same network as your Mac (a guest network keeps them apart). The scan covers your Mac's own subnet; add a device elsewhere by its IP address. An inverter switches off at night, so it's offline after sunset.
 - **"WattBar can't be opened" or the `wattbar` command is killed:** approve the app as in step 3.
 - **Gaps in the history:** the Mac was asleep or away from home. Totals still come out right, because they're taken from the devices' own counters.
 - **Log:** `~/.local/share/wattbar/logger.log`; `wattbar service status` shows whether the logger runs.
@@ -113,7 +115,9 @@ Today      0.66 kWh solar · 2.10 kWh imported · 0.05 kWh exported · 23 % self
 | `wattbar export` / `json` | All readings as CSV / live readings as JSON |
 | `wattbar info [DEVICE]` | Firmware, Wi-Fi and other device facts |
 | `wattbar devices [scan\|kinds]` | List devices, find them on the network, list supported kinds |
-| `wattbar devices add KIND HOST [--name N] [--role R]` | Add a device |
+| `wattbar devices add HOST` | Add what answers at an address (a Huawei inverter with its meter and battery) |
+| `wattbar devices add KIND HOST [--name N] [--role R]` | Add a device of a given kind |
+| `wattbar devices check HOST` | What's at an address, or why nothing answers and how to switch it on |
 | `wattbar devices remove\|rename NAME [NEW]` | Remove (history stays) or rename (history follows) |
 | `wattbar control DEVICE on\|off\|limit [W]` | Switch an inverter's output or set its limit |
 | `wattbar service install\|uninstall\|status` | The background logger |
@@ -126,7 +130,7 @@ The logger records every device once a minute into `~/.local/share/wattbar/histo
 
 ## Adding a device
 
-A driver is one file in `Sources/WattCore/Drivers/` that reads the device's local API and returns a `Reading`; add it to `Drivers.all`. A `probe` (port, path, check on the answer) lets the scan find it.
+A driver is one file in `Sources/WattCore/Drivers/` that reads the device's local API and returns a `Reading`; add it to `Drivers.all`. A `probe` (port, path, check on the answer) lets the scan find it; `setup` (how to switch local access on) and `ports` let WattBar explain why it doesn't answer.
 
 ```swift
 public struct MyBattery: Driver {

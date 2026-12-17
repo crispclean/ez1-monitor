@@ -10,12 +10,16 @@ final class DeviceEditor {
     private(set) var scanned = false
     private(set) var networkLabel: String?
     private(set) var busy = false
-    private(set) var message: (text: String, isError: Bool)?
+    private(set) var message: (text: String, isError: Bool)? { didSet { setup = [] } }   // `show` sets both
+    /// With an error: how to switch on local access, per brand it may be.
+    private(set) var setup: [Diagnosis.Setup] = []
     /// Set after adding failed the connection test, to offer "Add anyway".
     private(set) var unreachable: DeviceConfig?
     private(set) var loggerInstalled = LoggerService.isInstalled
 
-    var newKind = Drivers.all[0].kind
+    /// The type picker's first choice: find out what answers at the address.
+    static let automatic = "automatic"
+    var newKind = DeviceEditor.automatic
     var newHost = ""
     var newName = ""
 
@@ -40,8 +44,10 @@ final class DeviceEditor {
         scanned = true
     }
 
-    /// Test the connection first; if the device doesn't answer, offer to add it anyway.
+    /// Test the connection first; if the device doesn't answer, say why and offer to
+    /// add it anyway.
     func add(kind: String, host: String, name: String? = nil, force: Bool = false) async {
+        if kind == Self.automatic { return await addDetected(host: host, name: name) }
         let name = (name?.isEmpty == false ? name! : config.suggestedName(for: kind))
         let entry = DeviceConfig(name: name, kind: kind, host: host.trimmingCharacters(in: .whitespaces))
         message = nil
@@ -53,9 +59,12 @@ final class DeviceEditor {
                 busy = true
                 let result = await (try Device(entry)).read()
                 busy = false
-                if case .failure(let error) = result {
+                if case .failure = result {
+                    busy = true
+                    let why = await Discovery.diagnose(entry.host, kinds: Drivers.type(for: kind).map { [$0] })
+                    busy = false
                     unreachable = entry
-                    message = (error.message, true)
+                    show(why)
                     return
                 }
             }
@@ -65,6 +74,51 @@ final class DeviceEditor {
             newName = ""
         } catch {
             busy = false
+            message = (error.localizedDescription, true)
+        }
+    }
+
+    /// Add every supported device that answers at an address: an inverter, or a
+    /// Huawei inverter with its power meter and battery.
+    func addDetected(host: String, name: String?) async {
+        let host = host.trimmingCharacters(in: .whitespaces)
+        message = nil
+        unreachable = nil
+        busy = true
+        let found = await Discovery.identify(host)
+        let why = found.isEmpty ? await Discovery.diagnose(host) : nil
+        busy = false
+        if let why { show(why); return }
+        addAll(found, name: found.count == 1 ? name : nil)
+        if message?.isError == false {
+            newHost = ""
+            newName = ""
+        }
+    }
+
+    private func show(_ diagnosis: Diagnosis) {
+        message = (diagnosis.summary, true)
+        setup = diagnosis.setup
+    }
+
+    /// Add found devices that aren't added yet; they answered, so no connection test.
+    func addAll(_ found: [Found], name: String? = nil) {
+        var updated = config
+        var names: [String] = []
+        do {
+            for f in found where isAdded(f) == nil {
+                let entry = DeviceConfig(name: name?.isEmpty == false ? name! : updated.suggestedName(for: f.kind),
+                                         kind: f.kind, host: f.host)
+                try updated.add(entry)
+                names.append(entry.name)
+            }
+            guard !names.isEmpty else {
+                message = ("Already added.", false)
+                return
+            }
+            try save(updated)
+            message = ("Added " + ListFormatter.localizedString(byJoining: names) + ".", false)
+        } catch {
             message = (error.localizedDescription, true)
         }
     }
@@ -178,6 +232,18 @@ struct DevicesView: View {
                         .foregroundStyle(message.isError ? .orange : .green)
                         .font(.caption)
                         .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)   // to copy into a message when asking for help
+                    ForEach(editor.setup) { s in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Switch it on: \(s.title)").font(.caption.weight(.semibold))
+                            Text(s.steps.prefix(1).uppercased() + s.steps.dropFirst()).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                    }
                     if let entry = editor.unreachable {
                         Button("Add anyway") { Task { await editor.add(kind: entry.kind, host: entry.host, name: entry.name, force: true) } }
                             .controlSize(.small)
@@ -264,9 +330,11 @@ struct DevicesView: View {
             }
             if editor.scanned && !editor.scanning {
                 if editor.found.isEmpty {
-                    Text("No supported devices answered. Is their local API switched on?")
+                    Text("No supported devices answered. Is their local access switched on? "
+                         + "If you know a device's IP address, add it below: WattBar then says why it doesn't answer.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(editor.found) { f in
                     HStack {
@@ -278,10 +346,18 @@ struct DevicesView: View {
                         if let added = editor.isAdded(f) {
                             Text("Added as \(added.name)").font(.caption).foregroundStyle(.secondary)
                         } else {
-                            Button("Add") { Task { await editor.add(kind: f.kind, host: f.host) } }
+                            Button("Add") { editor.addAll([f]) }
                                 .controlSize(.small)
                                 .disabled(editor.busy)
                         }
+                    }
+                }
+                if editor.found.filter({ editor.isAdded($0) == nil }).count > 1 {
+                    HStack {
+                        Spacer()
+                        Button("Add all") { editor.addAll(editor.found) }
+                            .controlSize(.small)
+                            .disabled(editor.busy)
                     }
                 }
             }
@@ -293,6 +369,8 @@ struct DevicesView: View {
         return VStack(alignment: .leading, spacing: 8) {
             Text("Add by IP address").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Picker("Type", selection: $editor.newKind) {
+                Text("Detect automatically").tag(DeviceEditor.automatic)
+                Divider()
                 ForEach(Drivers.all.map { ($0.kind, $0.title) }, id: \.0) { kind, title in
                     Text(title).tag(kind)
                 }
@@ -301,7 +379,8 @@ struct DevicesView: View {
             HStack {
                 TextField("IP address, e.g. 192.168.1.20", text: $editor.newHost)
                     .textFieldStyle(.roundedBorder)
-                TextField(editor.config.suggestedName(for: editor.newKind), text: $editor.newName)
+                TextField(editor.newKind == DeviceEditor.automatic ? "Name" : editor.config.suggestedName(for: editor.newKind),
+                          text: $editor.newName)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 80)
                     .help("Name (optional)")
@@ -310,7 +389,8 @@ struct DevicesView: View {
             HStack {
                 if editor.busy {
                     ProgressView().controlSize(.small)
-                    Text("Checking the connection…").font(.caption).foregroundStyle(.secondary)
+                    Text(editor.newKind == DeviceEditor.automatic ? "Looking at \(editor.newHost)…" : "Checking the connection…")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Add", action: addManually)

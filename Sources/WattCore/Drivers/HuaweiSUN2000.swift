@@ -9,6 +9,8 @@ public struct HuaweiSUN2000: Driver {
     public static let title = "Huawei SUN2000"
     public static let role = Role.solar
     public static let hint = "Is Modbus-TCP enabled on the dongle (SUN2000 app, installer login)? Is the IP right? At night the inverter may not answer."
+    public static let setup = "in the FusionSolar app, Me → Device commissioning, connect to the inverter (scan its QR code, or join its Wi-Fi SUN2000-…, password Changeme) and log in as installer (default password 00000a or 0000000a; otherwise ask your installer, who can also do this remotely). Then Settings → Communication configuration → Dongle parameter settings → Modbus TCP → Enable (unrestricted)."
+    public static let ports = [502, 6607]
 
     let host: String
 
@@ -83,6 +85,8 @@ public struct HuaweiMeter: Driver {
     public static let title = "Huawei power meter"
     public static let role = Role.grid
     public static let hint = HuaweiSUN2000.hint + " Use the inverter's address; the meter must be connected to it."
+    public static let setup = HuaweiSUN2000.setup
+    public static let ports = HuaweiSUN2000.ports
 
     let host: String
     public init(host: String) { self.host = host }
@@ -117,6 +121,8 @@ public struct HuaweiLuna2000: Driver {
     public static let title = "Huawei LUNA2000"
     public static let role = Role.battery
     public static let hint = HuaweiSUN2000.hint + " Use the inverter's address; the battery must be connected to it."
+    public static let setup = HuaweiSUN2000.setup
+    public static let ports = HuaweiSUN2000.ports
 
     let host: String
     public init(host: String) { self.host = host }

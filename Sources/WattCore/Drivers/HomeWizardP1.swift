@@ -7,6 +7,7 @@ public struct HomeWizardP1: Driver {
     public static let title = "HomeWizard P1 Meter"
     public static let role = Role.grid
     public static let hint = "Is the Local API switched on in the HomeWizard Energy app?"
+    public static let setup = "in the HomeWizard Energy app, Settings → Meters → your P1 Meter → Local API → on."
 
     let host: String
 

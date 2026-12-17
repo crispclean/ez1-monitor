@@ -7,6 +7,7 @@ public struct APsystemsEZ1: PowerControl {
     public static let title = "APsystems EZ1"
     public static let role = Role.solar
     public static let hint = "Is Local Mode on in the AP EasyPower app? The inverter also switches off when there's no sun."
+    public static let setup = "in the AP EasyPower app, connect to the inverter nearby (Bluetooth), then Settings → Local Mode → Continuous. The app shows the inverter's IP address there."
 
     let host: String
 

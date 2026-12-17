@@ -43,7 +43,8 @@ public enum Discovery {
         "\(ip >> 24).\(ip >> 16 & 0xFF).\(ip >> 8 & 0xFF).\(ip & 0xFF)"
     }
 
-    /// Ask every address on the network; takes a few seconds.
+    /// Ask every address on the network; takes a few seconds. Finds web APIs on every
+    /// address, then Huawei inverters (Modbus) among the addresses that exist.
     public static func scan() async -> [Found] {
         guard let network = localNetwork() else { return [] }
         let probes = Drivers.all.compactMap { type in type.probe.map { (type, $0) } }
@@ -54,10 +55,14 @@ public enum Discovery {
         let answers = await fetchAll(requests.map { r in
             "http://\(r.host)\(r.probe.port == 80 ? "" : ":\(r.probe.port)")\(r.probe.path)"
         })
-        return answers.compactMap { index, data in
+        let web = answers.compactMap { index, data in
             let r = requests[index]
             return r.probe.identify(data).map { Found(kind: r.type.kind, title: r.type.title, host: r.host, description: $0) }
         }
+        // The web scan has knocked on every address, so the ARP table now lists the
+        // devices that exist; only those are asked about Modbus.
+        let huawei = await huaweiScan(among: Set(network.hosts).subtracting(web.map(\.host)))
+        return (web + huawei)
         .sorted { ($0.host.split(separator: ".").compactMap { Int($0) }.last ?? 0)
             < ($1.host.split(separator: ".").compactMap { Int($0) }.last ?? 0) }
     }

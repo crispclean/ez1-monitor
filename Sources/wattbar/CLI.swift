@@ -18,6 +18,8 @@ let usage = """
     Devices (~/.config/wattbar/config.json)
       wattbar devices                    list configured devices and whether they answer
       wattbar devices scan               find supported devices on your network
+      wattbar devices add HOST           add what answers there (type detected)
+      wattbar devices check HOST         what's at an address, or why nothing answers
       wattbar devices kinds              supported device kinds
       wattbar devices add KIND HOST [--name NAME] [--role solar|grid|battery]
       wattbar devices remove NAME
@@ -345,16 +347,32 @@ func devicesCommand(_ args: inout [String]) async throws {
         guard let network = Discovery.localNetwork() else { throw DeviceError("no network connection found") }
         print("Scanning \(network.label) …")
         let found = await Discovery.scan()
-        if found.isEmpty { print("No supported devices answered. Is their local API switched on?") }
+        if found.isEmpty {
+            print("No supported devices answered. Is their local access switched on?")
+            print("For a device you know the address of: wattbar devices check IP-ADDRESS")
+        }
         for f in found {
             let added = config.devices.first { $0.kind == f.kind && $0.host == f.host }
             print(pad(f.host, 17) + pad(f.kind, 16) + f.description
                   + (added.map { "   (added as \($0.name))" } ?? "   wattbar devices add \(f.kind) \(f.host)"))
         }
+    case "check":
+        guard let host = args.first else { throw DeviceError("usage: wattbar devices check HOST") }
+        print("Looking at \(host) …")
+        let found = await Discovery.identify(host)
+        if found.isEmpty { print("\n" + (await Discovery.diagnose(host)).text); exit(1) }
+        for f in found {
+            let added = config.devices.first { $0.kind == f.kind && $0.host == f.host }
+            print(pad(f.title, 20) + f.description + (added.map { "   (added as \($0.name))" } ?? ""))
+        }
+        if found.contains(where: { f in !config.devices.contains { $0.kind == f.kind && $0.host == f.host } }) {
+            print("\nAdd: wattbar devices add \(host)")
+        }
     case "add":
         let name = stringOption("--name", &args)
         let roleName = stringOption("--role", &args)
-        guard args.count >= 2 else { throw DeviceError("usage: wattbar devices add KIND HOST [--name NAME] [--role ROLE]") }
+        if args.count == 1, roleName == nil { return try await addDetected(host: args[0], name: name, config: &config) }
+        guard args.count >= 2 else { throw DeviceError("usage: wattbar devices add HOST, or wattbar devices add KIND HOST [--name NAME] [--role ROLE]") }
         let (kind, host) = (args[0], args[1])
         guard let type = Drivers.type(for: kind) else {
             throw DeviceError("unknown kind '\(kind)'. Supported: \(Drivers.all.map { $0.kind }.joined(separator: ", "))")
@@ -370,7 +388,8 @@ func devicesCommand(_ args: inout [String]) async throws {
         print("Added \(entry.name): \(type.title) at \(host)")
         switch await (try Device(entry)).read() {
         case .success(let r): print("  It answers: \(Format.watts(r.power)) now.")
-        case .failure(let e): print("  It doesn't answer right now: \(e.message)")
+        case .failure:
+            print("  It doesn't answer right now. " + (await Discovery.diagnose(host, kinds: [type])).text)
         }
         restartLogger()
     case "remove":
@@ -386,8 +405,31 @@ func devicesCommand(_ args: inout [String]) async throws {
         print("Renamed \(args[0]) to \(args[1]), with its history.")
         restartLogger()
     default:
-        throw DeviceError("unknown `devices` command '\(sub)'. Use list, scan, kinds, add, remove or rename.")
+        throw DeviceError("unknown `devices` command '\(sub)'. Use list, scan, check, kinds, add, remove or rename.")
     }
+}
+
+/// `wattbar devices add HOST [--name NAME]`: adds every supported device that answers
+/// there, such as a Huawei inverter with its power meter and battery.
+func addDetected(host: String, name: String?, config: inout Config) async throws {
+    print("Looking at \(host) …")
+    let found = await Discovery.identify(host)
+    guard !found.isEmpty else { throw DeviceError((await Discovery.diagnose(host)).text) }
+    var added = 0
+    for f in found {
+        if let existing = config.devices.first(where: { $0.kind == f.kind && $0.host == f.host }) {
+            print("\(f.title) at \(f.host) is already added, as \(existing.name).")
+            continue
+        }
+        let entry = DeviceConfig(name: (found.count == 1 ? name : nil) ?? config.suggestedName(for: f.kind),
+                                 kind: f.kind, host: f.host)
+        try config.add(entry)
+        print("Added \(entry.name): \(f.title) at \(f.host) (\(f.description))")
+        added += 1
+    }
+    guard added > 0 else { return }
+    try config.save()
+    restartLogger()
 }
 
 func control(_ args: [String]) async throws {
