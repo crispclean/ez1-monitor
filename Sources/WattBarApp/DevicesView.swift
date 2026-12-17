@@ -316,9 +316,12 @@ struct DevicesView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
                     }
-                    if let entry = editor.unreachable {
-                        Button("Add anyway") { Task { await editor.add(kind: entry.kind, host: entry.host, name: entry.name, force: true) } }
-                            .controlSize(.small)
+                    HStack {
+                        if let entry = editor.unreachable {
+                            Button("Add anyway") { Task { await editor.add(kind: entry.kind, host: entry.host, name: entry.name, force: true) } }
+                                .controlSize(.small)
+                        }
+                        if message.isError { CopyDiagnosticsButton() }
                     }
                 }
             }
@@ -327,6 +330,13 @@ struct DevicesView: View {
             pricesSection
             Divider()
             recording
+            HStack {
+                Text("Something not right? Send the diagnostics to whoever helps you.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                CopyDiagnosticsButton(title: "Copy")
+            }
         }
         .onAppear { editor.reload() }
     }

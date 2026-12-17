@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.13.0 (2026-12-17)
+
+- A welcome window on the first start (and while no device is added): it scans the network, lists what it finds, ticked, and adds them in one click. Then it offers to record history and to open WattBar at login. When nothing answers, it says what to switch on per brand, and offers to add by address.
+- Copy Diagnostics, under Settings in the panel and at the bottom of the Devices window (`wattbar diagnostics` in the terminal): a report to paste into a message to whoever helps you. WattBar's version and macOS, whether it records and since when, per device whether it answers and what it answered word for word (every request and Modbus register), why one doesn't answer, and the logger's last events. Tokens and Wi-Fi names are left out.
+
 ## 2.12.0 (2026-12-17)
 
 - Month and year: the history card has *Today*, *7 Days*, *Month* (by day) and *Year* (by month), with what your energy cost and solar saved over that period. `wattbar history month` and `wattbar history year` show the same in the terminal.

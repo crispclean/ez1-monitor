@@ -38,6 +38,10 @@ let usage = """
       wattbar service uninstall | status
       wattbar log [-i SECONDS]           what the service runs, in the foreground
 
+    Help
+      wattbar diagnostics                a report to send to whoever helps you: versions,
+                                         recording, and what each device answered (no tokens)
+
       wattbar version                    the installed version
     """
 
@@ -67,6 +71,7 @@ struct CLI {
             case "control": try await control(args)
             case "log": try await log(interval: try option("-i", &args) ?? 60)
             case "service": try service(args.first ?? "status", interval: try option("-i", &args) ?? 60)
+            case "diagnostics": print(await Diagnostics.report(), terminator: "")
             case "help", "-h", "--help": print(usage)
             case "version", "--version": print("wattbar \(wattBarVersion)")
             default: throw DeviceError("unknown command '\(command)'. Run `wattbar help`.")

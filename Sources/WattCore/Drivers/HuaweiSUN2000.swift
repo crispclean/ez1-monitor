@@ -200,6 +200,8 @@ enum Modbus {
             guard take(6 + length, into: &bytes) else { return .failure(DeviceError("truncated response")) }
             return .success(bytes)
         }.value
-        return try registers(from: try frame.get(), count: count)
+        let result = Result { try registers(from: try frame.get(), count: count) }
+        Traffic.modbus(host, port: port, unit: unit, address: address, count: count, result)
+        return try result.get()
     }
 }

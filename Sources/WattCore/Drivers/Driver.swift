@@ -141,6 +141,7 @@ public enum HTTP {
             }
             return .success(data)
         }.value
+        Traffic.http(url, result)   // only while a diagnostics report reads
         return try result.get()
     }
 

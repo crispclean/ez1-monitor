@@ -13,6 +13,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var panel: MenuPanel?
     private var devicesWindow: NSWindow?
+    private var welcomeWindow: NSWindow?
     private var clickMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -32,6 +33,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         Task.detached { LoggerService.restoreIfRemoved() }
         updater.onOpen = { [weak self] in if self?.panel?.isVisible != true { self?.show() } }
         updater.start()
+        // The first start, or nothing added yet: find the devices.
+        if monitor.devices.isEmpty && monitor.configError == nil { showWelcome() }
     }
 
     // MARK: Label
@@ -105,6 +108,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let root = PopoverView(monitor: monitor, updater: updater, alerts: alerts)
             .clipShape(RoundedRectangle(cornerRadius: MenuPanel.cornerRadius, style: .continuous))
             .environment(\.openDevices, OpenDevicesAction { [weak self] scan in self?.showDevices(scan: scan) })
+            .environment(\.openWelcome, OpenDevicesAction { [weak self] _ in self?.showWelcome() })
         let host = NSHostingController(rootView: root)
         host.sizingOptions = [.preferredContentSize]   // the panel follows the content's height
 
@@ -122,6 +126,32 @@ final class AppController: NSObject, NSApplicationDelegate {
         panel.onResignKey = { [weak self] in self?.close() }
         panel.onCancel = { [weak self] in self?.close() }
         return panel
+    }
+
+    // MARK: Welcome window
+
+    private func showWelcome() {
+        close()
+        if welcomeWindow == nil {
+            let view = WelcomeView(monitor: monitor, openDevices: { [weak self] in
+                self?.showDevices(scan: false)
+            }, done: { [weak self] in
+                self?.welcomeWindow?.close()
+                self?.welcomeWindow = nil   // a fresh start next time
+                if self?.monitor.devices.isEmpty == false { self?.show() }
+            })
+            let host = NSHostingController(rootView: view)
+            host.sizingOptions = [.preferredContentSize]   // follows the steps' height
+            let window = NSWindow(contentViewController: host)
+            window.title = "Welcome to WattBar"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            welcomeWindow = window
+        }
+        NSApp.activate()
+        welcomeWindow?.makeKeyAndOrderFront(nil)
+        welcomeWindow?.orderFrontRegardless()
     }
 
     // MARK: Devices window
@@ -193,4 +223,6 @@ struct OpenDevicesAction {
 
 extension EnvironmentValues {
     @Entry var openDevices = OpenDevicesAction()
+    /// The first-start window: scan, add, start recording.
+    @Entry var openWelcome = OpenDevicesAction()
 }

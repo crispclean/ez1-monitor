@@ -59,7 +59,7 @@ That one approval also covers the `wattbar` command.
 
 ### 4. Add your devices
 
-Click WattBar in the menu bar and choose **Add devices…**. WattBar scans your network and lists the supported devices it finds; click **Add** next to each, or **Add all**. A device it doesn't find can be added by its IP address under *Add by IP address*: WattBar works out what it is. If nothing answers, it says why (no device at that address, local access switched off, or Huawei's restricted mode) and shows the steps to switch local access on for that brand.
+The first time WattBar opens, a welcome window scans your network and lists the supported devices it finds, all ticked: click **Add**. Then it offers to record history and to open at login, and you're done. Later, the **Devices** button in the panel opens the same scan, with **Add** next to each device or **Add all**. A device it doesn't find can be added by its IP address under *Add by IP address*: WattBar works out what it is. If nothing answers, it says why (no device at that address, local access switched off, or Huawei's restricted mode) and shows the steps to switch local access on for that brand.
 
 Or in the terminal:
 
@@ -72,6 +72,8 @@ wattbar devices check 192.168.1.50    # what's there, or why nothing answers
 The type can also be given: `wattbar devices add homewizard-p1 192.168.1.6`.
 
 ### 5. Start recording, and open at login
+
+The welcome window does both. Otherwise:
 
 - In the **Devices** window, click **Start recording**: a background logger then stores every device's reading once a minute, which gives you the charts and daily totals. (In the terminal: `wattbar service install`.)
 - Under **Settings** in the panel, tick **Open at login**.
@@ -102,7 +104,8 @@ This builds and installs `~/Applications/WattBar.app` and `~/.local/bin/wattbar`
 
 ### Troubleshooting
 
-- **A device isn't found or shows offline:** `wattbar devices check IP-ADDRESS` tells why (send its output when asking someone for help). Check that its local API is on, and that it's on the same network as your Mac (a guest network keeps them apart). The scan covers your Mac's own subnet; add a device elsewhere by its IP address. An inverter switches off at night, so it's offline after sunset.
+- **Asking someone for help:** Settings → **Copy Diagnostics** in the panel (or *Copy* at the bottom of the Devices window, or `wattbar diagnostics`) copies a report to paste into a message: WattBar's version, macOS, whether it records, and per device whether it answers, what it answered word for word, and why not. It holds your devices' addresses and serial numbers, but no tokens and no Wi-Fi name.
+- **A device isn't found or shows offline:** `wattbar devices check IP-ADDRESS` tells why. Check that its local API is on, and that it's on the same network as your Mac (a guest network keeps them apart). The scan covers your Mac's own subnet; add a device elsewhere by its IP address. An inverter switches off at night, so it's offline after sunset.
 - **`brew upgrade` says the latest version is already installed:** Homebrew refreshes its list at most once a day; run `brew update` first.
 - **"WattBar can't be opened" or the `wattbar` command is killed:** approve the app as in step 3.
 - **Gaps in the history:** the Mac was asleep or away from home. Totals still come out right, because they're taken from the devices' own counters.
@@ -138,6 +141,7 @@ Today      0.66 kWh solar · 2.10 kWh imported · 0.05 kWh exported · 23 % self
 | `wattbar devices remove\|rename NAME [NEW]` | Remove (history stays) or rename (history follows) |
 | `wattbar control DEVICE on\|off\|limit [W]` | Switch an inverter's output or set its limit |
 | `wattbar service install\|uninstall\|status` | The background logger |
+| `wattbar diagnostics` | A report to send to whoever helps you: versions, recording, each device's answers (no tokens) |
 
 Devices are stored in `~/.config/wattbar/config.json`, shared by the app and the command. Several devices can share a role (two inverters are added up); `"role"` overrides a driver's default.
 

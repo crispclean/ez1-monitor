@@ -1,22 +1,25 @@
 import AppKit
 import SwiftUI
 
-/// `WattBarApp --snapshot out.png [--dark] [--devices]` renders the popover, or the
-/// Devices screen after a scan, and the menu bar label (out-label.png) to images and
+/// `WattBarApp --snapshot out.png [--dark] [--devices | --welcome | --welcome-done]` renders
+/// the popover, or the Devices or welcome screen after a scan, and the menu bar label (out-label.png) to images and
 /// exits. Used for the README screenshot.
 @MainActor func snapshot(to path: String, dark: Bool, devices: Bool) async {
     let monitor = Monitor()
     await monitor.refresh()
     let editor = DeviceEditor()
-    if devices { await editor.scan() }
-    let content: AnyView = devices
+    let welcome = args.contains("--welcome") || args.contains("--welcome-done")
+    if devices || welcome { await editor.scan() }
+    let content: AnyView = welcome
+        ? AnyView(WelcomeView(monitor: monitor, editor: editor, step: args.contains("--welcome-done") ? .finish : .find))
+        : devices
         ? AnyView(DevicesView(monitor: monitor, editor: editor) {}.padding(16).frame(width: 340))
         : AnyView(PopoverView(monitor: monitor, period: PopoverView.Period.allCases.first { args.contains("--\($0.rawValue)") } ?? .today))
     let view = content
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.colorScheme, dark ? .dark : .light)
         .environment(\.isSnapshot, true)
-        .clipShape(RoundedRectangle(cornerRadius: devices ? 0 : 16, style: .continuous))  // like the menu bar panel
+        .clipShape(RoundedRectangle(cornerRadius: devices || welcome ? 0 : 16, style: .continuous))  // like the menu bar panel
     let renderer = ImageRenderer(content: view)
     renderer.scale = 2
     renderer.isOpaque = false

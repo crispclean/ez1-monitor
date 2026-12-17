@@ -178,6 +178,7 @@ struct PopoverView: View {
     @AppStorage(MenuBarLayout.key) private var menuBarLayout = MenuBarLayout.horizontal
     @Environment(\.isSnapshot) private var isSnapshot
     @Environment(\.openDevices) private var openDevicesWindow
+    @Environment(\.openWelcome) private var openWelcome
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -192,6 +193,7 @@ struct PopoverView: View {
                 deviceTable
             }
             updateCard
+            diagnosticsCard
             footer
         }
         .padding(14)
@@ -881,6 +883,28 @@ struct PopoverView: View {
         }
     }
 
+    /// While the diagnostics report is collected, and once it's copied.
+    @ViewBuilder
+    private var diagnosticsCard: some View {
+        let copier = DiagnosticsCopier.shared
+        if copier.collecting || copier.justCopied {
+            Card {
+                HStack(spacing: 8) {
+                    if copier.collecting {
+                        ProgressView().controlSize(.small)
+                        Text("Asking each device for the diagnostics…")
+                    } else {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text("Diagnostics copied. Paste them into a message to whoever helps you.")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var emptyState: some View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
@@ -891,7 +915,7 @@ struct PopoverView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Add devices…") { openDevices(scan: true) }
+                Button("Add devices…") { openWelcome(true) }
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -968,6 +992,9 @@ struct PopoverView: View {
                 Toggle("Check for Updates Automatically", isOn: Binding(get: { updater.automatic }, set: { updater.automatic = $0 }))
                 Divider()
             }
+            Button("Copy Diagnostics") { Task { await DiagnosticsCopier.shared.copy() } }
+                .disabled(DiagnosticsCopier.shared.collecting)
+            Divider()
             Text("WattBar \(wattBarVersion)")
         } label: {
             settingsLabel
